@@ -1,0 +1,24 @@
+[project]
+name = "xhzb-agent"
+version = "0.1.0"
+description = "星海智伴的内部 AI API 与知识任务 Worker"
+readme = "README.md"
+authors = [
+    { name = "HongboZ", email = "Hongboz@example.cn" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115,<1",
+    "httpx>=0.28,<1",
+    "langchain>=1.3.18,<2",
+    "langchain-openai>=1,<2",
+    "langgraph>=1.2.11,<2",
+    "langsmith>=0.4,<1",
+    "openai>=2,<3",
+    "pydantic>=2.11,<3",
+    "pydantic-settings>=2.7,<3",
+    "uvicorn>=0.34,<1",
+]
+
+[tool.uv]
+package = false

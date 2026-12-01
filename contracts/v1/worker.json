@@ -1,0 +1,126 @@
+{
+  "headers": {
+    "X-Trace-Id": "trace-worker-001",
+    "X-Deadline-At": "2099-04-01T08:30:00Z"
+  },
+  "claimRequest": {
+    "schemaVersion": 1,
+    "workerId": "worker-001"
+  },
+  "claimBuild": {
+    "ok": true,
+    "data": {
+      "jobId": "job-001",
+      "attemptId": "attempt-001",
+      "knowledgeId": "9007199254740995",
+      "buildId": "build-001",
+      "jobType": "build",
+      "leaseExpiresAt": "2099-04-01T08:30:10Z",
+      "sourceVersion": "2",
+      "sourceSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "sourceSizeBytes": 2048,
+      "pipelineVersion": "bge-m3-v1"
+    },
+    "traceId": "trace-worker-001"
+  },
+  "claimCleanup": {
+    "ok": true,
+    "data": {
+      "jobId": "job-002",
+      "attemptId": "attempt-002",
+      "knowledgeId": "9007199254740995",
+      "buildId": "build-old",
+      "jobType": "cleanup",
+      "leaseExpiresAt": "2099-04-01T08:30:10Z"
+    },
+    "traceId": "trace-worker-001"
+  },
+  "claimEmpty": {
+    "ok": true,
+    "data": null,
+    "traceId": "trace-worker-001"
+  },
+  "heartbeatRequest": {
+    "schemaVersion": 1,
+    "attemptId": "attempt-001",
+    "stage": "indexing"
+  },
+  "heartbeatResult": {
+    "ok": true,
+    "data": {
+      "jobId": "job-001",
+      "attemptId": "attempt-001",
+      "leaseExpiresAt": "2099-04-01T08:31:10Z"
+    },
+    "traceId": "trace-worker-001"
+  },
+  "sourceQuery": {
+    "attemptId": "attempt-001"
+  },
+  "sourceResponse": {
+    "status": 200,
+    "contentType": "application/pdf"
+  },
+  "finishBuilt": {
+    "schemaVersion": 1,
+    "attemptId": "attempt-001",
+    "result": "built",
+    "manifest": {
+      "buildId": "build-001",
+      "chunkCount": 12,
+      "manifestSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  },
+  "finishCleaned": {
+    "schemaVersion": 1,
+    "attemptId": "attempt-002",
+    "result": "cleaned"
+  },
+  "finishFailed": {
+    "schemaVersion": 1,
+    "attemptId": "attempt-001",
+    "result": "failed",
+    "error": {
+      "code": "UPSTREAM_UNAVAILABLE",
+      "message": "上游服务暂不可用",
+      "retryable": true
+    }
+  },
+  "finishResponse": {
+    "ok": true,
+    "data": {
+      "jobId": "job-001",
+      "attemptId": "attempt-001",
+      "status": "completed",
+      "attemptStatus": "completed",
+      "activeBuildId": "build-001"
+    },
+    "traceId": "trace-worker-001"
+  },
+  "statusQuery": {
+    "attemptId": "attempt-001"
+  },
+  "statusResponse": {
+    "ok": true,
+    "data": {
+      "jobId": "job-001",
+      "attemptId": "attempt-001",
+      "status": "completed",
+      "attemptStatus": "completed",
+      "activeBuildId": "build-001"
+    },
+    "traceId": "trace-worker-001"
+  },
+  "staleAttempt": {
+    "status": 409,
+    "body": {
+      "ok": false,
+      "error": {
+        "code": "CONFLICT",
+        "message": "资源状态冲突",
+        "retryable": false
+      },
+      "traceId": "trace-worker-001"
+    }
+  }
+}

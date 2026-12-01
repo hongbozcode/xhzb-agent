@@ -1,0 +1,134 @@
+{
+  "headers": {
+    "X-Trace-Id": "trace-chat-001",
+    "X-Actor-User-Id": "9007199254740993",
+    "X-Deadline-At": "2099-04-01T08:30:00Z"
+  },
+  "request": {
+    "schemaVersion": 1,
+    "requestId": "demo-chat-001",
+    "runId": "run-chat-001",
+    "chatId": "9007199254740994",
+    "prompt": "请介绍护理项目。",
+    "history": [
+      {
+        "role": "user",
+        "content": "你好。"
+      },
+      {
+        "role": "assistant",
+        "content": "您好。"
+      }
+    ]
+  },
+  "browserAccepted": {
+    "schemaVersion": 1,
+    "eventId": "event-1",
+    "runId": "run-chat-001",
+    "type": "accepted",
+    "data": {
+      "chatId": "9007199254740994",
+      "requestId": "demo-chat-001"
+    }
+  },
+  "pythonEvents": [
+    {
+      "schemaVersion": 1,
+      "eventId": "event-2",
+      "runId": "run-chat-001",
+      "type": "text_delta",
+      "data": {
+        "text": "您好，我来帮您查询。"
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "event-3",
+      "runId": "run-chat-001",
+      "type": "tool_started",
+      "data": {
+        "toolName": "search_nursing_projects",
+        "callId": "tool-call-001",
+        "status": "running"
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "event-4",
+      "runId": "run-chat-001",
+      "type": "tool_finished",
+      "data": {
+        "toolName": "search_nursing_projects",
+        "callId": "tool-call-001",
+        "status": "completed"
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "event-5",
+      "runId": "run-chat-001",
+      "type": "citation",
+      "data": {
+        "citationId": "citation-001",
+        "knowledgeId": "9007199254740995",
+        "title": "示例护理资料",
+        "sourceVersion": "2",
+        "buildId": "build-001",
+        "page": 1,
+        "excerpt": "合成护理资料片段。"
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "event-6",
+      "runId": "run-chat-001",
+      "type": "done",
+      "data": {
+        "status": "completed"
+      }
+    }
+  ],
+  "pythonFailedEvents": [
+    {
+      "schemaVersion": 1,
+      "eventId": "error-001",
+      "runId": "run-chat-001",
+      "type": "error",
+      "data": {
+        "code": "TIMEOUT",
+        "message": "调用已超过截止时间",
+        "retryable": true
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "error-002",
+      "runId": "run-chat-001",
+      "type": "done",
+      "data": {
+        "status": "failed"
+      }
+    }
+  ],
+  "browserDone": {
+    "schemaVersion": 1,
+    "eventId": "java-done-001",
+    "runId": "run-chat-001",
+    "type": "done",
+    "data": {
+      "status": "completed"
+    }
+  },
+  "httpFailure": {
+    "status": 503,
+    "body": {
+      "ok": false,
+      "error": {
+        "code": "CAPABILITY_UNAVAILABLE",
+        "message": "此进程当前未提供该能力",
+        "retryable": false
+      },
+      "traceId": "trace-chat-001"
+    }
+  }
+}

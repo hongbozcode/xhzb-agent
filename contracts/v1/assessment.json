@@ -1,0 +1,86 @@
+{
+  "headers": {
+    "X-Trace-Id": "trace-assessment-001",
+    "X-Actor-User-Id": "9007199254740993",
+    "X-Deadline-At": "2099-04-01T08:30:00Z"
+  },
+  "request": {
+    "schemaVersion": 1,
+    "runId": "run-assessment-001",
+    "assessmentId": "9007199254740996",
+    "inputRevision": "1",
+    "requestId": "demo-assessment-001",
+    "ability": {
+      "dailyLivingLevel": 1,
+      "mentalStateLevel": 0,
+      "perceptionCommunicationLevel": 0,
+      "socialParticipationLevel": 1
+    },
+    "recent30Days": {
+      "fall": 0,
+      "choking": 0,
+      "suicideAttempt": 0,
+      "lost": 0,
+      "coma": 0
+    },
+    "diseaseDiagnosis": {
+      "dementia": false,
+      "mentalIllness": false
+    },
+    "clockDrawingIndicatesImpairment": false,
+    "medicalReportText": "合成体检文本：身高 170 cm，体重 68 kg。样例指标 A 为 12，样例参考值为 1–10。"
+  },
+  "success": {
+    "ok": true,
+    "traceId": "trace-assessment-001",
+    "data": {
+      "schemaVersion": 1,
+      "runId": "run-assessment-001",
+      "assessmentId": "9007199254740996",
+      "inputRevision": "1",
+      "ability": {
+        "preLevel": "轻度失能",
+        "finalLevel": "轻度失能",
+        "reason": ""
+      },
+      "medicalReport": {
+        "healthScore": 91.5,
+        "riskLevel": "健康",
+        "abnormalData": [
+          {
+            "conclusion": "超出样例参考值",
+            "examinationItem": "合成指标 A",
+            "result": "12",
+            "referenceValue": "1–10",
+            "unit": "样例单位",
+            "interpret": "此字段演示异常项的数据结构。",
+            "advice": "此字段为合成文本。"
+          }
+        ],
+        "systemScore": {
+          "breathingSystem": 90,
+          "digestiveSystem": 90,
+          "endocrineSystem": 90,
+          "immuneSystem": 90,
+          "circulatorySystem": 90,
+          "urinarySystem": 90,
+          "motionSystem": 90,
+          "senseSystem": 90
+        },
+        "summarize": "合成结构样例。"
+      }
+    }
+  },
+  "failure": {
+    "status": 504,
+    "body": {
+      "ok": false,
+      "error": {
+        "code": "TIMEOUT",
+        "message": "调用已超过截止时间",
+        "retryable": true
+      },
+      "traceId": "trace-assessment-001"
+    }
+  }
+}
