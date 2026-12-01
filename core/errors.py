@@ -22,6 +22,15 @@ class ErrorCode(Enum):
     UPSTREAM_UNAVAILABLE = (503, "上游服务暂不可用", True)
     CAPABILITY_UNAVAILABLE = (503, "此进程当前未提供该能力", False)
     TIMEOUT = (504, "调用已超过截止时间", True)
+    ASSESSMENT_ABILITY_TIMEOUT = (504, "能力评级超时", True)
+    ASSESSMENT_ABILITY_INVALID_RESULT = (502, "能力评级结果无效", False)
+    ASSESSMENT_ABILITY_MODEL_ERROR = (502, "能力评级模型请求失败", False)
+    ASSESSMENT_ABILITY_UNAVAILABLE = (503, "能力评级模型暂不可用", True)
+    ASSESSMENT_MEDICAL_TIMEOUT = (504, "体检分析超时", True)
+    ASSESSMENT_MEDICAL_INVALID_RESULT = (502, "体检分析结果无效", False)
+    ASSESSMENT_MEDICAL_MODEL_ERROR = (502, "体检分析模型请求失败", False)
+    ASSESSMENT_MEDICAL_UNAVAILABLE = (503, "体检分析模型暂不可用", True)
+    ASSESSMENT_MEDICAL_INSUFFICIENT_EVIDENCE = (422, "体检文本缺少有效检查证据", False)
 
     def __init__(self, status: int, message: str, retryable: bool) -> None:
         self.status = status

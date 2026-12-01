@@ -14,6 +14,7 @@ from core.context import Scope
 from core.errors import AppError, ErrorCode
 from models.openai_compatible import open_model
 from scenarios.customer_service.agent import CustomerServiceAgent
+from scenarios.health_assessment.workflow import HealthAssessmentAgent
 from transport.http.app import configure_http
 
 Settings = TypeVar("Settings", bound=ProcessSettings)
@@ -58,6 +59,8 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
         app.state.settings = settings if settings is not None else load_settings(ApiSettings)
         async with api_resources(app.state.settings) as models, AsyncExitStack() as resources:
             app.state.models = models
+            assessment = models.get(Scope.ASSESSMENT)
+            app.state.health_assessment = HealthAssessmentAgent(assessment) if assessment else None
             app.state.customer_service = None
             if Scope.CHAT in models:
                 chat = models[Scope.CHAT]

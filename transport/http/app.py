@@ -89,7 +89,7 @@ def configure_http(app: FastAPI) -> None:
                 modelClients=sorted(scope.value for scope in models),
                 routes={
                     "customerService": "available" if request.app.state.customer_service else "unavailable",
-                    "healthAssessment": "unavailable",
+                    "healthAssessment": "available" if request.app.state.health_assessment else "unavailable",
                 },
             ),
             traceId=request.state.trace_id,

@@ -17,7 +17,7 @@ uv run --locked python -m workers
 uv run --locked python -m unittest discover -s tests -v
 ```
 
-API 默认监听 `127.0.0.1:8000` 并在 Python 源码修改后热重载。使用 `XHZB_API_RELOAD=false` 关闭热重载。启用客服模型后提供内部 SSE。评估入口和 Worker 目前用于校验契约与配置。
+API 默认监听 `127.0.0.1:8000` 并在 Python 源码修改后热重载。使用 `XHZB_API_RELOAD=false` 关闭热重载。启用客服模型后提供内部 SSE，启用评估模型后提供双阶段健康评估。Worker 仍处于配置校验阶段。
 
 ## 配置
 
