@@ -3,37 +3,50 @@
 import hashlib
 from collections.abc import Callable
 
+from core.config import LEGACY_KNOWLEDGE_PIPELINE
 from core.errors import AppError, ErrorCode
+from rag.chunking import MarkdownChunker
 from rag.embedding import BgeM3
 from rag.milvus import Candidate, MilvusChunks
-from rag.pdf import MAX_BYTES, split_pdf
+from rag.mineru import MinerUParser
+from rag.pdf import MAX_BYTES, split_pdf, validate_pdf
 from rag.runtime import BlockingPool
 from transport.http.worker_contracts import BuildJobLease, BuildManifest
 
 
 class KnowledgeBuilder:
     def __init__(self, embedder: BgeM3, index: MilvusChunks, cpu: BlockingPool,
-                 model: BlockingPool, io: BlockingPool, batch_size: int) -> None:
+                 model: BlockingPool, io: BlockingPool, batch_size: int, *,
+                 parser: MinerUParser, chunker: MarkdownChunker) -> None:
         self._embedder = embedder
         self._index = index
         self._cpu = cpu
         self._model = model
         self._io = io
         self._batch_size = batch_size
+        self._parser = parser
+        self._chunker = chunker
 
     async def build(self, lease: BuildJobLease, pdf: bytes, phase: Callable[[str], None]) -> BuildManifest:
         if (len(pdf) > MAX_BYTES or len(pdf) != lease.source_size_bytes
                 or hashlib.sha256(pdf).hexdigest() != lease.source_sha256):
             raise AppError(ErrorCode.SOURCE_INVALID)
         phase("parsing")
-        chunks = await self._cpu.run(split_pdf, pdf, lease.knowledge_id, lease.source_version, lease.pipeline_version)
+        key = (lease.knowledge_id, lease.source_version, lease.pipeline_version)
+        if lease.pipeline_version == LEGACY_KNOWLEDGE_PIPELINE:
+            chunks = await self._cpu.run(split_pdf, pdf, *key)
+        else:
+            page_count = await self._cpu.run(validate_pdf, pdf)
+            pages = await self._parser.parse(pdf, page_count)
+            chunks = await self._cpu.run(self._chunker.split, pages, *key)
         digests = []
         probe = None
         # 每个尝试的 buildId 作为行键的一部分。稳定 chunkId 使同一构建的重放成为 upsert。
         for offset in range(0, len(chunks), self._batch_size):
             batch = chunks[offset:offset + self._batch_size]
             phase("embedding")
-            vectors = await self._model.run(self._embedder.encode, [item.text for item in batch], require_sparse=True)
+            vectors = await self._model.run(self._embedder.encode, [item.index_text for item in batch],
+                                            require_sparse=True)
             rows = []
             for chunk, vector in zip(batch, vectors, strict=True):
                 key = Candidate(lease.knowledge_id, lease.source_version, lease.build_id, chunk.chunk_id)

@@ -23,6 +23,7 @@ dependencies = [
 [project.optional-dependencies]
 rag = [
     "FlagEmbedding>=1.3.5,<2",
+    "langchain-text-splitters>=1,<2",
     "pymilvus>=2.6,<2.7",
     "pypdf>=6.12,<7",
     "transformers>=4.44,<5",

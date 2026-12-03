@@ -12,6 +12,7 @@ import httpx
 from bootstrap import create_app
 from core.config import ApiSettings, ChatRagSettings, ModelSettings, RagSettings
 from core.context import RequestContext, Scope
+from models.jev import open_jev
 from models.openai_compatible import open_model
 from rag.evidence import SignedCitation
 from rag.retrieval import Evidence, SearchResult
@@ -54,13 +55,27 @@ class CustomerServiceTests(unittest.IsolatedAsyncioTestCase):
         pending = iter(streams)
         decisions = iter(routes)
         rewrites = iter(rewritten)
+        catalog_conditions = []
+
+        def route_upstream(request):
+            body = json.loads(request.content)
+            self.assertEqual(request.url.path, "/v1/systemone")
+            self.assertEqual(body["model"], "jev-latest")
+            self.assertEqual(body["questions"]["intent"]["type"], "choice")
+            self.calls.append((request.url.host, "jev", request.headers["Authorization"], body))
+            decision = next(decisions, {"intent": "chitchat"})
+            if isinstance(decision, Exception):
+                raise decision
+            if decision["intent"] == "nursing":
+                catalog_conditions.append(decision)
+            return httpx.Response(200, json={"answers": {"intent": {"type": "choice", "choice": decision["intent"]}}})
 
         def upstream(request):
             body = json.loads(request.content)
             name = body["model"]
             self.calls.append((request.url.host, name, request.headers["Authorization"], body))
-            if name == "jev" or name == "rewrite":
-                output = next(decisions, {"intent": "chitchat"}) if name == "jev" else next(rewrites, {})
+            if name == "rewrite" or not body.get("stream"):
+                output = next(rewrites, {}) if name == "rewrite" else catalog_conditions.pop(0)
                 if isinstance(output, Exception):
                     raise output
                 return httpx.Response(200, json={
@@ -78,9 +93,15 @@ class CustomerServiceTests(unittest.IsolatedAsyncioTestCase):
             async with open_model(settings, transport=httpx.MockTransport(upstream)) as model:
                 yield model
 
+        @asynccontextmanager
+        async def route_provider(settings):
+            async with open_jev(settings, transport=httpx.MockTransport(route_upstream)) as model:
+                yield model
+
         def model(name, max_seconds):
             return ModelSettings(enabled=True, name=name, timeout_seconds=max_seconds,
-                                 base_url=f"https://{name}.invalid", api_key=f"synthetic-{name}-key")
+                                 base_url=f"https://{name}.invalid" + ("/v1/systemone" if name == "jev" else ""),
+                                 api_key=f"synthetic-{name}-key")
 
         settings = ApiSettings(
             _env_file=None, chat_token=CHAT_TOKEN, chat_model=model("test", timeout),
@@ -93,6 +114,7 @@ class CustomerServiceTests(unittest.IsolatedAsyncioTestCase):
         )
         self.app = create_app(settings)
         with (patch("bootstrap.open_model", provider),
+              patch("bootstrap.open_jev", route_provider),
               patch("bootstrap.open_search", AsyncMock(return_value=SimpleNamespace(search=search))),
               patch("bootstrap.open_catalog", AsyncMock(return_value=catalog))):
             await self.enterAsyncContext(self.app.router.lifespan_context(self.app))

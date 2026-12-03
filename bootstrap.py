@@ -9,15 +9,21 @@ from fastapi import FastAPI
 from pydantic import ValidationError
 from pydantic_settings import SettingsError
 
-from core.config import ApiSettings, ProcessSettings, RagSettings, WorkerSettings, fixed_base_url
+from core.config import (
+    LEGACY_KNOWLEDGE_PIPELINE, MINERU_KNOWLEDGE_PIPELINE,
+    ApiSettings, ProcessSettings, RagSettings, WorkerSettings, fixed_base_url,
+)
 from core.context import Scope
 from core.errors import AppError, ErrorCode
 from integrations.java.knowledge_access import JavaKnowledgeAccess
 from integrations.java.nursing_catalog import JavaNursingCatalog
 from models.openai_compatible import open_model
+from models.jev import open_jev
 from rag.build import KnowledgeBuilder
+from rag.chunking import MarkdownChunker
 from rag.embedding import BgeM3, BgeReranker
 from rag.milvus import MilvusChunks
+from rag.mineru import MinerUParser
 from rag.retrieval import KnowledgeSearch
 from rag.runtime import BlockingPool
 from scenarios.customer_service.catalog import NursingCatalog
@@ -92,6 +98,7 @@ async def open_search(resources: AsyncExitStack, settings: ApiSettings) -> Knowl
         except Exception as exc:
             logging.getLogger(__name__).error("知识重排模型初始化失败 error=%s", type(exc).__name__)
             raise AppError(ErrorCode.CONFIG_INVALID) from None
+    logging.getLogger(__name__).info("知识重排模型 loaded=%s", reranker is not None)
     java = await resources.enter_async_context(httpx.AsyncClient(
         base_url=fixed_base_url(settings.java_base_url), trust_env=False, follow_redirects=False, timeout=5.0,
     ))
@@ -128,7 +135,8 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
                 app.state.customer_service = CustomerServiceAgent(
                     chat.as_langchain(sync_client, app.state.settings.chat_max_output_tokens),
                     chat.timeout_seconds,
-                    jev=await resources.enter_async_context(open_model(app.state.settings.jev_model)),
+                    jev=await resources.enter_async_context(open_jev(app.state.settings.jev_model)),
+                    catalog_model=chat,
                     chitchat=await resources.enter_async_context(open_model(app.state.settings.chitchat_model))
                     if app.state.settings.chitchat_model.enabled else chat,
                     rewrite=await resources.enter_async_context(open_model(app.state.settings.chat_rag.rewrite_model))
@@ -155,11 +163,22 @@ def bootstrap_worker() -> WorkerSettings:
 async def worker_resources(settings: WorkerSettings):
     async with AsyncExitStack() as resources:
         rag = settings.rag
+        try:
+            chunker = MarkdownChunker(settings.chunking)
+        except ImportError:
+            raise AppError(ErrorCode.CONFIG_INVALID) from None
         embedder, index, model_pool, io_pool = await rag_resources(resources, rag)
         cpu = open_pool(resources, settings.concurrency, "rag-pdf")
         java = await resources.enter_async_context(httpx.AsyncClient(
             base_url=fixed_base_url(settings.java_base_url), trust_env=False, follow_redirects=False, timeout=5.0,
         ))
-        builder = KnowledgeBuilder(embedder, index, cpu, model_pool, io_pool, rag.batch_size)
+        mineru = await resources.enter_async_context(httpx.AsyncClient(
+            trust_env=False, follow_redirects=False, timeout=settings.mineru.timeout_seconds,
+        ))
+        parser = MinerUParser(mineru, settings.mineru, cpu)
+        builder = KnowledgeBuilder(embedder, index, cpu, model_pool, io_pool, rag.batch_size,
+                                   parser=parser, chunker=chunker)
+        legacy = LEGACY_KNOWLEDGE_PIPELINE if rag.pipeline_version == MINERU_KNOWLEDGE_PIPELINE else None
         yield KnowledgeWorker(JavaWorkerClient(java, settings.java_token.get_secret_value()), builder,
-                              rag.pipeline_version, settings.concurrency, settings.poll_seconds, settings.budget_seconds)
+                              rag.pipeline_version, settings.concurrency, settings.poll_seconds, settings.budget_seconds,
+                              legacy_pipeline=legacy)

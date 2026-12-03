@@ -14,9 +14,9 @@ CLARIFY = "您想了解哪项养老服务？请补充具体的制度、护理等
 HUMAN = "请通过机构前台联系值班客服。入住办理可咨询入住接待，护理安排可咨询护理部。"
 
 
-def build_main_graph(jev, knowledge, nursing, chitchat):
+def build_main_graph(jev, catalog_model, knowledge, nursing, chitchat):
     graph = StateGraph(CustomerState, context_schema=RequestContext)
-    graph.add_node("route", IntentIdentify(jev).__call__)
+    graph.add_node("route", IntentIdentify(jev, catalog_model).__call__)
     graph.add_node("knowledge", knowledge)
     graph.add_node("nursing", nursing)
     graph.add_node("chitchat", chitchat)

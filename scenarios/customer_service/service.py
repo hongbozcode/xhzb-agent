@@ -25,10 +25,11 @@ from scenarios.customer_service.workflows.nursing import build_nursing
 
 
 class CustomerServiceAgent:
-    def __init__(self, model, timeout_seconds: float, jev, chitchat, knowledge=None, rewrite=None, catalog=None) -> None:
+    def __init__(self, model, timeout_seconds: float, jev, catalog_model, chitchat,
+                 knowledge=None, rewrite=None, catalog=None) -> None:
         self._timeout = timeout_seconds
         self._graph = build_main_graph(
-            jev, build_knowledge(model, knowledge, rewrite), build_nursing(catalog), build_chitchat(chitchat),
+            jev, catalog_model, build_knowledge(model, knowledge, rewrite), build_nursing(catalog), build_chitchat(chitchat),
         )
 
     async def stream(

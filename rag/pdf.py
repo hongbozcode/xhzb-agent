@@ -1,15 +1,16 @@
 """提取物理页并在同页内切出可重组的父子块。"""
 
 import hashlib
+from contextlib import contextmanager
 from dataclasses import dataclass
 from io import BytesIO
 
+from core.config import MAX_PARENT_CHARS
 from core.errors import AppError, ErrorCode
 
 MAX_BYTES = 10 * 1024 * 1024
 MAX_PAGES = 100
 MAX_CHARS = 500_000
-PARENT_CHARS = 1500
 CHILD_CHARS = 450
 OVERLAP = 90
 
@@ -22,13 +23,21 @@ class Chunk:
     start: int
     end: int
     text: str
+    section_path: tuple[str, ...] = ()
+
+    @property
+    def index_text(self) -> str:
+        if not self.section_path:
+            return self.text
+        return "\n".join((*self.section_path, "", self.text))
 
 
 def stable_id(*parts: str | int) -> str:
     return hashlib.sha256("\0".join(map(str, parts)).encode()).hexdigest()
 
 
-def split_pdf(data: bytes, knowledge_id: str, version: str, pipeline: str) -> list[Chunk]:
+@contextmanager
+def _read_pdf(data: bytes):
     from pypdf import PdfReader
     from pypdf.errors import PdfReadError
 
@@ -37,16 +46,32 @@ def split_pdf(data: bytes, knowledge_id: str, version: str, pipeline: str) -> li
     if not data.startswith(b"%PDF-"):
         raise AppError(ErrorCode.PDF_INVALID)
     try:
-        return _pages(PdfReader(BytesIO(data)), (knowledge_id, version, pipeline))
+        pdf = PdfReader(BytesIO(data))
+        if pdf.is_encrypted:
+            raise AppError(ErrorCode.PDF_ENCRYPTED)
+        if len(pdf.pages) > MAX_PAGES:
+            raise AppError(ErrorCode.PDF_LIMIT)
+        yield pdf
     except (PdfReadError, ValueError, OverflowError, RecursionError, KeyError, TypeError):
         raise AppError(ErrorCode.PDF_INVALID) from None
 
 
+def validate_pdf(data: bytes) -> int:
+    """校验提交前的 PDF，允许没有文字层的扫描页进入 OCR。"""
+    with _read_pdf(data) as pdf:
+        count = len(pdf.pages)
+        if not count:
+            raise AppError(ErrorCode.PDF_EMPTY)
+        return count
+
+
+def split_pdf(data: bytes, knowledge_id: str, version: str, pipeline: str) -> list[Chunk]:
+    """旧队列任务继续使用登记时的切片规则。"""
+    with _read_pdf(data) as pdf:
+        return _pages(pdf, (knowledge_id, version, pipeline))
+
+
 def _pages(pdf, key: tuple[str, str, str]) -> list[Chunk]:
-    if pdf.is_encrypted:
-        raise AppError(ErrorCode.PDF_ENCRYPTED)
-    if len(pdf.pages) > MAX_PAGES:
-        raise AppError(ErrorCode.PDF_LIMIT)
     chunks: list[Chunk] = []
     character_count = 0
     has_images = False
@@ -64,8 +89,8 @@ def _pages(pdf, key: tuple[str, str, str]) -> list[Chunk]:
                 contents is not None and any(operator == b"INLINE IMAGE" for _, operator in contents.operations)
             )
             continue
-        for parent_start in range(0, len(text), PARENT_CHARS):
-            parent_end = min(parent_start + PARENT_CHARS, len(text))
+        for parent_start in range(0, len(text), MAX_PARENT_CHARS):
+            parent_end = min(parent_start + MAX_PARENT_CHARS, len(text))
             parent_id = stable_id(*key, page_number, parent_start, parent_end)
             for start in range(parent_start, parent_end, CHILD_CHARS - OVERLAP):
                 end = min(start + CHILD_CHARS, parent_end)

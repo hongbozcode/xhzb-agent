@@ -16,7 +16,7 @@ class MilvusChunks:
     def __init__(self, settings: RagSettings) -> None:
         from pymilvus import MilvusClient
 
-        identity = f"{settings.pipeline_version}:{settings.model_revision}:1024:512:cosine:ip"
+        identity = f"{settings.collection_version}:{settings.model_revision}:1024:512:cosine:ip"
         suffix = hashlib.sha256(identity.encode()).hexdigest()[:24]
         self._collection = f"{settings.collection_prefix}_{suffix}"
         self._client = MilvusClient(uri=str(settings.milvus_uri), token=(

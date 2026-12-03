@@ -10,13 +10,13 @@ from datetime import datetime, timedelta, timezone
 from importlib.util import find_spec
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 from pydantic import SecretStr, ValidationError
 
 from bootstrap import open_search
-from core.config import ApiSettings, ChatRagSettings, ModelSettings, RagSettings
+from core.config import LEGACY_KNOWLEDGE_PIPELINE, ApiSettings, ChatRagSettings, ModelSettings, RagSettings
 from core.context import RequestContext, Scope
 from core.errors import AppError, ErrorCode
 from integrations.java.knowledge_access import JavaKnowledgeAccess
@@ -258,7 +258,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         deadline = datetime.now(timezone.utc) + timedelta(seconds=15)
         pdf = pdf_bytes(text="synthetic enrollment policy")
         lease = BuildJobLease(jobId="job", jobType="build", attemptId="attempt", knowledgeId="1",
-                              sourceVersion="2", buildId="build", pipelineVersion="hybrid",
+                              sourceVersion="2", buildId="build", pipelineVersion=LEGACY_KNOWLEDGE_PIPELINE,
                               leaseExpiresAt=deadline, sourceSha256=hashlib.sha256(pdf).hexdigest(),
                               sourceSizeBytes=len(pdf))
 
@@ -269,8 +269,9 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(io.close)
         index = SimpleNamespace(upsert=lambda _rows: None, verify_batch=reject_readback)
         embedder = SimpleNamespace(encode=lambda texts, **_: [Embedding([0.1], {1: 1}) for _ in texts])
-        builder = KnowledgeBuilder(embedder, index, io, io, io, 16)
-        worker = KnowledgeWorker(SimpleNamespace(source=AsyncMock(return_value=pdf)), builder, "hybrid", 1, 1, 10)
+        builder = KnowledgeBuilder(embedder, index, io, io, io, 16, parser=Mock(), chunker=Mock())
+        worker = KnowledgeWorker(SimpleNamespace(source=AsyncMock(return_value=pdf)), builder,
+                                 LEGACY_KNOWLEDGE_PIPELINE, 1, 1, 10)
         result = await worker._work(lease, deadline, lambda _stage: None)
         self.assertEqual("failed", result.result)
         self.assertTrue(result.error.retryable)

@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
+from itertools import cycle
 from uuid import uuid4
 
 import httpx
@@ -24,10 +25,11 @@ def _now() -> datetime:
 
 class KnowledgeWorker:
     def __init__(self, java: JavaWorkerClient, builder: KnowledgeBuilder, pipeline: str,
-                 concurrency: int, poll_seconds: float, budget_seconds: float) -> None:
+                 concurrency: int, poll_seconds: float, budget_seconds: float,
+                 *, legacy_pipeline: str | None = None) -> None:
         self._java = java
         self._builder = builder
-        self._pipeline = pipeline
+        self._pipelines = (pipeline, legacy_pipeline) if legacy_pipeline else (pipeline,)
         self._concurrency = concurrency
         self._poll_seconds = poll_seconds
         self._budget = timedelta(seconds=budget_seconds)
@@ -44,9 +46,13 @@ class KnowledgeWorker:
             await asyncio.gather(*consumers, return_exceptions=True)
 
     async def _consume(self, stop: asyncio.Event) -> None:
+        pipelines = cycle(self._pipelines)
         while not stop.is_set():
             try:
-                lease = await self._java.claim(self._worker_id, self._pipeline)
+                for _ in self._pipelines:
+                    lease = await self._java.claim(self._worker_id, next(pipelines))
+                    if lease is not None:
+                        break
                 if lease is not None:
                     await self._execute(lease)
                     continue
@@ -108,7 +114,7 @@ class KnowledgeWorker:
             # 为结果回执预留窗口。丢失租约时绝不由 Worker 自行清理构建。
             async with asyncio.timeout(max(0, (deadline - _now()).total_seconds() - 5)):
                 if isinstance(lease, BuildJobLease):
-                    if lease.pipeline_version != self._pipeline:
+                    if lease.pipeline_version not in self._pipelines:
                         raise AppError(ErrorCode.CONFIG_INVALID)
                     source = await self._java.source(lease, deadline)
                     manifest = await self._builder.build(lease, source, phase)

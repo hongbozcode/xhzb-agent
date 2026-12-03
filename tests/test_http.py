@@ -130,7 +130,9 @@ class SettingsTests(unittest.TestCase):
             ModelSettings(enabled=True, base_url="https://model.invalid/?key=hidden", name="chat", api_key="test")
         with self.assertRaises(ValidationError):
             ApiSettings(_env_file=None, chat_token=CHAT_TOKEN, assessment_token=CHAT_TOKEN)
-        with patch.dict("os.environ", {"XHZB_WORKER_ENABLED": "true"}, clear=True):
+        without_dotenv = {**WorkerSettings.model_config, "env_file": None}
+        with (patch.dict("os.environ", {"XHZB_WORKER_ENABLED": "true"}, clear=True),
+              patch.object(WorkerSettings, "model_config", without_dotenv)):
             with self.assertRaises(AppError) as failure:
                 load_settings(WorkerSettings)
         self.assertEqual(failure.exception.code, ErrorCode.CONFIG_INVALID)

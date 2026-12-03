@@ -10,6 +10,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Token = Annotated[SecretStr, Field(min_length=32, max_length=256)]
 BEARER_PATTERN = re.compile(r"[A-Za-z0-9._~+/-]+=*")
+LEGACY_KNOWLEDGE_PIPELINE = "bge-m3-hybrid-v1"
+MINERU_KNOWLEDGE_PIPELINE = "bge-m3-hybrid-v2"
+MAX_PARENT_CHARS = 1500
 
 
 def fixed_base_url(value: HttpUrl) -> str:
@@ -65,11 +68,18 @@ class RagSettings(BaseModel):
     milvus_uri: HttpUrl | None = None
     milvus_token: SecretStr | None = None
     collection_prefix: Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,63}$")] = "xhzb_knowledge"
-    pipeline_version: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")] = "bge-m3-hybrid-v1"
+    pipeline_version: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")] = MINERU_KNOWLEDGE_PIPELINE
     candidate_limit: Annotated[int, Field(ge=20, le=80)] = 80
     rrf_k: Annotated[int, Field(ge=1, le=200)] = 60
     reranker_path: Path | None = None
     rerank_timeout: Annotated[float, Field(gt=0, le=10)] = 1.5
+
+    @property
+    def collection_version(self) -> str:
+        # 新旧流水线使用同一模型和行结构，保留旧活动构建的查询入口。
+        if self.pipeline_version == MINERU_KNOWLEDGE_PIPELINE:
+            return LEGACY_KNOWLEDGE_PIPELINE
+        return self.pipeline_version
 
     @model_validator(mode="after")
     def validate_local_resources(self) -> "RagSettings":
@@ -142,6 +152,38 @@ class ApiSettings(ProcessSettings):
         return self
 
 
+class MinerUSettings(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    base_url: HttpUrl = Field(default="https://mineru.net/api/v4", validate_default=True)
+    token: SecretStr | None = None
+    timeout_seconds: Annotated[float, Field(gt=0, le=900)] = 600
+    poll_seconds: Annotated[float, Field(gt=0, le=30)] = 2
+
+    @model_validator(mode="after")
+    def validate_connection(self) -> "MinerUSettings":
+        fixed_base_url(self.base_url)
+        if self.base_url.scheme != "https":
+            raise ValueError("MinerU 服务地址须使用 HTTPS")
+        if self.token is not None and not BEARER_PATTERN.fullmatch(self.token.get_secret_value()):
+            raise ValueError("MinerU 令牌格式无效")
+        return self
+
+
+class MarkdownChunkSettings(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    parent_chars: Annotated[int, Field(gt=0, le=MAX_PARENT_CHARS)] = MAX_PARENT_CHARS
+    child_chars: Annotated[int, Field(gt=0, le=1024)] = 500
+    child_overlap: Annotated[int, Field(ge=0)] = 80
+
+    @model_validator(mode="after")
+    def validate_lengths(self) -> "MarkdownChunkSettings":
+        if not self.child_overlap < self.child_chars <= self.parent_chars:
+            raise ValueError("切片长度须满足 child_overlap < child_chars <= parent_chars")
+        return self
+
+
 class WorkerSettings(ProcessSettings):
     model_config = SettingsConfigDict(env_prefix="XHZB_WORKER_")
 
@@ -149,6 +191,8 @@ class WorkerSettings(ProcessSettings):
     java_base_url: HttpUrl | None = None
     java_token: Token | None = None
     rag: RagSettings = Field(default_factory=RagSettings)
+    mineru: MinerUSettings = Field(default_factory=MinerUSettings)
+    chunking: MarkdownChunkSettings = Field(default_factory=MarkdownChunkSettings)
     concurrency: Annotated[int, Field(ge=1, le=4)] = 1
     poll_seconds: Annotated[float, Field(gt=0, le=30)] = 2
     budget_seconds: Annotated[float, Field(ge=5, le=900)] = 870
@@ -161,4 +205,8 @@ class WorkerSettings(ProcessSettings):
             if not BEARER_PATTERN.fullmatch(self.java_token.get_secret_value()):
                 raise ValueError("Worker 机器凭据格式无效")
             fixed_base_url(self.java_base_url)
+            if self.mineru.token is None:
+                raise ValueError("启用 Worker 需要 MinerU 令牌")
+            if self.rag.pipeline_version == LEGACY_KNOWLEDGE_PIPELINE:
+                raise ValueError("Worker 须配置 MinerU 流水线版本，旧版任务由默认新流水线兼容")
         return self

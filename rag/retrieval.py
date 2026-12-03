@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Literal, Protocol
 from uuid import uuid4
 
+from core.config import MAX_PARENT_CHARS
 from core.context import RequestContext
 from core.errors import AppError, ErrorCode
 from rag.embedding import BgeM3, BgeReranker
@@ -70,7 +71,7 @@ def parent_text(rows: list[dict], representative: dict) -> str:
         if end is None or row["end"] > end:
             text += row["text"][overlap:]
             end = row["end"]
-    return text if representative["text"] in text and len(text) <= 1500 else representative["text"]
+    return text if representative["text"] in text and len(text) <= MAX_PARENT_CHARS else representative["text"]
 
 
 def parent_key(row: dict) -> tuple:
@@ -162,6 +163,7 @@ class KnowledgeSearch:
                                                          [row["text"] for row in ranked_rows])
                 ranked_rows = [row for _, row in sorted(zip(scores, ranked_rows, strict=True), key=lambda pair: -pair[0])]
                 rows = ranked_rows + rows[20:]
+                log.info("traceId=%s stage=rerank candidates=%d status=success", context.trace_id, len(ranked_rows))
             except Exception as error:
                 degraded = True
                 log.info("traceId=%s stage=rerank reason=%s", context.trace_id, type(error).__name__)
