@@ -33,7 +33,7 @@ class ContractTests(unittest.TestCase):
         original = fixture("chat")["request"]
         request = ChatRunRequest.model_validate(original)
         self.assertEqual(request.chat_id, "9007199254740994")
-        self.assertEqual(request.model_dump(mode="json"), original)
+        self.assertEqual(request.model_dump(mode="json", exclude_none=True), original)
         for invalid in ({**original, "chatId": int(request.chat_id)}, {**original, "schemaVersion": "1"}):
             with self.subTest(invalid=invalid), self.assertRaises(ValidationError):
                 ChatRunRequest.model_validate(invalid)
@@ -60,6 +60,18 @@ class ContractTests(unittest.TestCase):
         for invalid in (chat["browserAccepted"], {**chat["pythonEvents"][0], "type": "unknown"}):
             with self.subTest(event=invalid["type"]), self.assertRaises(ValidationError):
                 python_event.validate_python(invalid)
+
+    def test_existing_workflow_state_keeps_nested_wire_names(self):
+        state = {"workflow": "nursing", "chitchat_count": 0, "resource": "plan", "name": "基础护理",
+                 "candidate_ids": [9_007_199_254_740_994], "page": 2}
+        request = ChatRunRequest.model_validate({**fixture("chat")["request"], "previousState": state})
+        self.assertEqual(request.model_dump(mode="json", exclude_none=True)["previousState"], state)
+        done = fixture("chat")["pythonEvents"][-1]
+        emitted = TypeAdapter(PythonChatEvent).validate_python({
+            **done, "data": {"status": "completed", "workflowState": state},
+        })
+        self.assertEqual(emitted.model_dump(mode="json", exclude_none=True)["data"]["workflowState"], state)
+
 
     def test_assessment_result_matches_java_fields_and_rejects_invalid_scores(self):
         assessment = fixture("assessment")

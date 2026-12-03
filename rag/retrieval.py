@@ -5,17 +5,15 @@ import logging
 import time
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Protocol
 from uuid import uuid4
-
-import httpx
 
 from core.context import RequestContext
 from core.errors import AppError, ErrorCode
 from rag.embedding import BgeM3, BgeReranker
-from rag.milvus import Candidate, MilvusChunks
+from rag.evidence import Candidate, CitationRequest, SignedCitation
+from rag.milvus import MilvusChunks
 from rag.runtime import BlockingPool
-from transport.http.chat_events import InternalCitationData
 
 log = logging.getLogger("xhzb_agent.retrieval")
 MAX_CONTEXT_CHARS = 6000
@@ -32,7 +30,7 @@ class SearchQuery:
 @dataclass(frozen=True, slots=True)
 class Evidence:
     text: str
-    citation: InternalCitationData
+    citation: SignedCitation
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,47 +39,10 @@ class SearchResult:
     status: Literal["found", "insufficient", "degraded"]
 
 
-class JavaKnowledgeAccess:
-    def __init__(self, client: httpx.AsyncClient, token: str, user_header: str = "Authorization") -> None:
-        self._client = client
-        self._token = token
-        self._user_header = user_header
+class KnowledgeAccess(Protocol):
+    async def permit(self, context: RequestContext, run_id: str, candidates: list[Candidate]) -> set[Candidate]: ...
 
-    async def _post(self, path: str, context: RequestContext, body: dict) -> list:
-        if context.user_token is None:
-            raise AppError(ErrorCode.KNOWLEDGE_UNAVAILABLE)
-        response = await self._client.post(
-            f"/internal/ai/knowledge/retrieval/{path}", json=body,
-            headers={self._user_header: f"Bearer {context.user_token.get_secret_value()}",
-                     "X-Retrieval-Token": self._token, "X-Trace-Id": context.trace_id,
-                     "X-Deadline-At": context.deadline_at.isoformat()},
-        )
-        response.raise_for_status()
-        envelope = response.json()
-        if envelope.get("ok") is not True or not isinstance(envelope.get("data"), list):
-            raise AppError(ErrorCode.KNOWLEDGE_UNAVAILABLE)
-        return envelope["data"]
-
-    async def permit(self, context: RequestContext, run_id: str, candidates: list[Candidate]) -> set[Candidate]:
-        body = {"runId": run_id, "candidates": [candidate.wire() for candidate in candidates]}
-        data = await self._post("authorize", context, body)
-        keys = {(item["knowledgeId"], item["sourceVersion"], item["buildId"], item["chunkId"]) for item in data}
-        return {candidate for candidate in candidates
-                if (candidate.knowledge_id, candidate.source_version, candidate.build_id, candidate.chunk_id) in keys}
-
-    async def attest(self, context: RequestContext, run_id: str, evidence: list[dict]) -> list[InternalCitationData]:
-        data = await self._post("attest", context, {"runId": run_id, "evidence": evidence})
-        receipts = [InternalCitationData.model_validate(item) for item in data]
-        requested = {item["citationId"]: item for item in evidence}
-        if len({item.citation_id for item in receipts}) != len(receipts):
-            raise ValueError("引用回执重复")
-        for item in receipts:
-            expected = requested[item.citation_id]
-            candidate = Candidate(item.knowledge_id, item.source_version, item.build_id, item.chunk_id)
-            if (candidate.wire() != expected["candidate"] or item.page != expected["page"]
-                    or item.excerpt != expected["excerpt"]):
-                raise ValueError("引用回执和证据定位不匹配")
-        return receipts
+    async def attest(self, context: RequestContext, run_id: str, requests: list[CitationRequest]) -> list[SignedCitation]: ...
 
 
 def rrf(rankings: list[list[Candidate]], allowed: set[Candidate], k: int) -> list[Candidate]:
@@ -117,7 +78,7 @@ def parent_key(row: dict) -> tuple:
 
 
 class KnowledgeSearch:
-    def __init__(self, embedder: BgeM3, index: MilvusChunks, access: JavaKnowledgeAccess, model_pool: BlockingPool,
+    def __init__(self, embedder: BgeM3, index: MilvusChunks, access: KnowledgeAccess, model_pool: BlockingPool,
                  io_pool: BlockingPool, limit: int, k: int, *,
                  reranker: BgeReranker | None = None, rerank_pool: BlockingPool | None = None,
                  rerank_timeout: float = 1.5, model_revision: str | None = None) -> None:
@@ -235,8 +196,7 @@ class KnowledgeSearch:
             citation_id = str(uuid4())
             evidence[citation_id] = selected
             excerpt = row["text"].strip().encode("utf-16-le")[:1000].decode("utf-16-le", errors="ignore").strip()
-            requested.append({"candidate": Candidate.from_row(row).wire(), "page": row["page"],
-                              "citationId": citation_id, "excerpt": excerpt})
+            requested.append(CitationRequest(Candidate.from_row(row), citation_id, row["page"], excerpt))
         # 授权后正文回表和重排期间，Java 指针可能已改变。在进入模型前再次核对并签发引用。
         receipts = await self._access.attest(context, run_id, requested)
         result = [Evidence(evidence[receipt.citation_id], receipt) for receipt in receipts]

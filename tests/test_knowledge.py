@@ -1,26 +1,32 @@
+import json
 """用合成资料覆盖知识接入的版本、授权和恢复边界。"""
 
 import asyncio
 import hashlib
 import io
 import unittest
+from contextlib import AsyncExitStack
 from datetime import datetime, timedelta, timezone
 from importlib.util import find_spec
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import httpx
+from pydantic import SecretStr, ValidationError
 
+from bootstrap import open_search
+from core.config import ApiSettings, ChatRagSettings, ModelSettings, RagSettings
 from core.context import RequestContext, Scope
 from core.errors import AppError, ErrorCode
+from integrations.java.knowledge_access import JavaKnowledgeAccess
 from rag.build import KnowledgeBuilder
-from rag.embedding import Embedding
-from rag.milvus import Candidate
+from rag.embedding import BgeReranker, Embedding
+from rag.evidence import Candidate, CitationRequest, SignedCitation
 from rag.pdf import MAX_BYTES, split_pdf
 from rag.retrieval import KnowledgeSearch, SearchQuery, parent_text, rrf
 from rag.runtime import BlockingPool
-from scenarios.customer_service.agent import CitationTextFilter
-from transport.http.chat_events import InternalCitationData
+from scenarios.customer_service.service import CitationTextFilter
 from transport.http.worker_contracts import BuildJobLease, FinishCleanupRequest, JobState
 from workers.knowledge import KnowledgeWorker
 
@@ -127,9 +133,10 @@ class RetrievalTests(unittest.IsolatedAsyncioTestCase):
 
         async def attest(context, run_id, evidence):
             self.verified = True
-            return [InternalCitationData(title="测试原文", receipt="a" * 64, citationId=item["citationId"],
-                                         page=item["page"], excerpt=item["excerpt"], **item["candidate"])
-                    for item in evidence]
+            return [SignedCitation(title="测试原文", receipt="a" * 64, citation_id=item.citation_id,
+                                   page=item.page, excerpt=item.excerpt, knowledge_id=item.candidate.knowledge_id,
+                                   source_version=item.candidate.source_version, build_id=item.candidate.build_id,
+                                   chunk_id=item.candidate.chunk_id) for item in evidence]
 
         return KnowledgeSearch(SimpleNamespace(encode=lambda _: [Embedding([0.1], {1: 1})]), self.index(both_fail),
                                SimpleNamespace(permit=permit, attest=attest), self.model, self.io, 80, 60)
@@ -148,6 +155,86 @@ class RetrievalTests(unittest.IsolatedAsyncioTestCase):
                 await self.search_service(**settings).search(SearchQuery("x", "x"), self.context, 1)
             self.assertEqual(ErrorCode.KNOWLEDGE_UNAVAILABLE, exc.exception.code)
         self.assertFalse(self.calls)
+
+
+class RerankerSwitchTests(unittest.IsolatedAsyncioTestCase):
+    @staticmethod
+    def settings(enabled: str | None, reranker_path: Path | None) -> ApiSettings:
+        env = {} if enabled is None else {"XHZB_API_RAG_RERANKER_ENABLED": enabled}
+
+        def model(name: str) -> ModelSettings:
+            return ModelSettings(enabled=True, name=name, base_url="https://model.invalid", api_key="synthetic")
+
+        with patch.dict("os.environ", env, clear=True):
+            return ApiSettings(
+                _env_file=None,
+                chat_token="c" * 32,
+                chat_model=model("chat"),
+                jev_model=model("jev"),
+                chat_rag=ChatRagSettings(rewrite_model=model("rewrite")),
+                java_base_url="https://java.invalid",
+                retrieval_token="r" * 32,
+                rag=RagSettings(enabled=True, model_path=Path(__file__).parent, model_revision="a" * 40,
+                                milvus_uri="https://milvus.invalid", reranker_path=reranker_path),
+            )
+
+    def test_reranker_path_is_only_required_when_enabled(self):
+        missing_directory = Path(__file__)
+        self.assertFalse(self.settings(None, missing_directory).rag_reranker_enabled)
+        self.assertFalse(self.settings("false", missing_directory).rag_reranker_enabled)
+        for path in (None, missing_directory):
+            with self.subTest(path=path), self.assertRaisesRegex(ValidationError, "启用知识重排需要配置"):
+                self.settings("true", path)
+
+    async def test_open_search_loads_reranker_only_when_enabled(self):
+        for enabled in ("false", "true"):
+            with self.subTest(enabled=enabled):
+                settings = self.settings(enabled, Path(__file__).parent)
+                rerank_pool = SimpleNamespace(run=AsyncMock())
+                async with AsyncExitStack() as resources:
+                    with (patch("bootstrap.rag_resources", new_callable=AsyncMock, return_value=(object(),) * 4),
+                          patch("bootstrap.open_pool", return_value=rerank_pool) as open_rerank_pool):
+                        await open_search(resources, settings)
+                    if enabled == "true":
+                        open_rerank_pool.assert_called_once_with(resources, 1, "rag-rerank")
+                        rerank_pool.run.assert_awaited_once_with(BgeReranker, settings.rag)
+                    else:
+                        open_rerank_pool.assert_not_called()
+                        rerank_pool.run.assert_not_awaited()
+
+
+class JavaKnowledgeAccessTests(unittest.IsolatedAsyncioTestCase):
+    async def test_authorization_and_attestation_preserve_wire_fields(self):
+        candidate = Candidate("1", "2", "active", "a" * 64)
+        key = {"knowledgeId": "1", "sourceVersion": "2", "buildId": "active", "chunkId": "a" * 64}
+        context = RequestContext(Scope.CHAT, "trace", datetime.now(timezone.utc) + timedelta(seconds=10),
+                                 "10", SecretStr("synthetic-user"), run_id="run")
+        calls = []
+        correct_page = True
+
+        def java(request):
+            calls.append(request)
+            if request.url.path.endswith("/authorize"):
+                return httpx.Response(200, json={"ok": True, "data": [key, {**key, "buildId": "unrequested"}]})
+            receipt = {**key, "citationId": "cit", "page": 2 if correct_page else 3,
+                       "excerpt": "规范", "title": "已授权资料", "receipt": "b" * 64}
+            return httpx.Response(200, json={"ok": True, "data": [receipt]})
+
+        async with httpx.AsyncClient(base_url="https://java.invalid", transport=httpx.MockTransport(java)) as client:
+            access = JavaKnowledgeAccess(client, "synthetic-retrieval")
+            self.assertEqual(await access.permit(context, "run", [candidate]), {candidate})
+            evidence = CitationRequest(candidate, "cit", 2, "规范")
+            receipt, = await access.attest(context, "run", [evidence])
+            self.assertEqual((receipt.build_id, receipt.page, receipt.receipt), ("active", 2, "b" * 64))
+            self.assertEqual(json.loads(calls[0].content), {"runId": "run", "candidates": [key]})
+            self.assertEqual(json.loads(calls[1].content), {"runId": "run", "evidence": [
+                {"candidate": key, "citationId": "cit", "page": 2, "excerpt": "规范"},
+            ]})
+            self.assertEqual(calls[1].headers["Authorization"], "Bearer synthetic-user")
+            self.assertEqual(calls[1].headers["X-Retrieval-Token"], "synthetic-retrieval")
+            correct_page = False
+            with self.assertRaises(ValueError):
+                await access.attest(context, "run", [evidence])
 
 
 class RecoveryTests(unittest.IsolatedAsyncioTestCase):

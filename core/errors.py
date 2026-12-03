@@ -21,6 +21,8 @@ class ErrorCode(Enum):
     UPSTREAM_INTERRUPTED = (502, "模型流在结束前中断", True)
     UPSTREAM_UNAVAILABLE = (503, "上游服务暂不可用", True)
     CAPABILITY_UNAVAILABLE = (503, "此进程当前未提供该能力", False)
+    CATALOG_ACCESS_DENIED = (403, "当前账号无权查询该护理目录，或登录已过期", False)
+    CATALOG_UNAVAILABLE = (503, "护理目录暂不可用", True)
     KNOWLEDGE_UNAVAILABLE = (503, "知识资料暂不可用", True)
     SOURCE_INVALID = (422, "源文件与任务登记不一致", False)
     PDF_INVALID = (422, "无法提取 PDF 文本", False)

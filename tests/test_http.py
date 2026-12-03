@@ -108,6 +108,7 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
         settings = ApiSettings(
             _env_file=None,
             chat_token=CHAT_TOKEN,
+            jev_model=ModelSettings(enabled=True, base_url="http://jev.invalid", name="jev", api_key="test"),
             chat_model=ModelSettings(
                 enabled=True, base_url="http://mock.invalid", name="chat-test", api_key=SecretStr("test")
             ),

@@ -81,9 +81,13 @@ class RagSettings(BaseModel):
             if self.milvus_uri is None:
                 raise ValueError("启用知识检索需要固定 Milvus 地址")
             fixed_base_url(self.milvus_uri)
-            if self.reranker_path is not None and not self.reranker_path.is_dir():
-                raise ValueError("重排模型必须是本地目录")
         return self
+
+
+class ChatRagSettings(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    rewrite_model: ModelSettings = Field(default_factory=ModelSettings)
 
 
 class ApiSettings(ProcessSettings):
@@ -96,8 +100,12 @@ class ApiSettings(ProcessSettings):
     assessment_token: Token | None = None
     chat_max_output_tokens: Annotated[int, Field(ge=128, le=8192)] = 1024
     chat_model: ModelSettings = Field(default_factory=ModelSettings)
+    jev_model: ModelSettings = Field(default_factory=ModelSettings)
+    chitchat_model: ModelSettings = Field(default_factory=ModelSettings)
+    chat_rag: ChatRagSettings = Field(default_factory=ChatRagSettings)
     assessment_model: ModelSettings = Field(default_factory=ModelSettings)
     rag: RagSettings = Field(default_factory=RagSettings)
+    rag_reranker_enabled: bool = False
     java_base_url: HttpUrl | None = None
     retrieval_token: Token | None = None
     java_user_token_header: Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9-]{0,63}$")] = "Authorization"
@@ -115,15 +123,22 @@ class ApiSettings(ProcessSettings):
                 raise ValueError("机器凭据格式无效")
         if self.chat_token is not None and self.chat_token == self.assessment_token:
             raise ValueError("客服与评估必须使用不同机器凭据")
+        if self.chat_model.enabled and (not self.jev_model.enabled or self.jev_model.name != "jev"):
+            raise ValueError("启用客服必须独立配置 jev 意图识别模型")
+        if self.java_base_url is not None:
+            fixed_base_url(self.java_base_url)
+            if self.java_user_token_header.lower() in {"x-retrieval-token", "x-deadline-at", "x-trace-id", "x-run-id"}:
+                raise ValueError("用户令牌头与内部元数据冲突")
         if self.rag.enabled:
+            if not self.chat_rag.rewrite_model.enabled:
+                raise ValueError("启用客服知识检索必须配置查询改写模型")
             if not self.chat_model.enabled or self.java_base_url is None or self.retrieval_token is None:
                 raise ValueError("知识检索需要启用客服模型及 Java 授权客户端")
             if (self.retrieval_token in (self.chat_token, self.assessment_token)
                     or not BEARER_PATTERN.fullmatch(self.retrieval_token.get_secret_value())):
                 raise ValueError("检索须使用独立的机器凭据")
-            if self.java_user_token_header.lower() in {"x-retrieval-token", "x-deadline-at", "x-trace-id"}:
-                raise ValueError("用户令牌头与内部元数据冲突")
-            fixed_base_url(self.java_base_url)
+            if self.rag_reranker_enabled and (self.rag.reranker_path is None or not self.rag.reranker_path.is_dir()):
+                raise ValueError("启用知识重排需要配置本地重排模型快照目录")
         return self
 
 

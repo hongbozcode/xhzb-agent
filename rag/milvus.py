@@ -3,38 +3,13 @@
 import hashlib
 import json
 import math
-from dataclasses import dataclass
 
 from core.config import RagSettings
 from rag.embedding import DIMENSION
+from rag.evidence import LOCATORS, Candidate
 
-LOCATORS = ["knowledge_id", "source_version", "build_id", "chunk_id"]
 TEXT_FIELDS = ["row_id", *LOCATORS, "parent_id", "page", "start", "end", "text"]
 TIMEOUT = 10.0
-
-
-@dataclass(frozen=True, slots=True)
-class Candidate:
-    knowledge_id: str
-    source_version: str
-    build_id: str
-    chunk_id: str
-
-    @property
-    def key(self) -> tuple[str, str]:
-        return self.build_id, self.chunk_id
-
-    @property
-    def row_id(self) -> str:
-        return f"{self.build_id}:{self.chunk_id}"
-
-    @classmethod
-    def from_row(cls, row: dict) -> "Candidate":
-        return cls(*(row[field] for field in LOCATORS))
-
-    def wire(self) -> dict[str, str]:
-        return dict(zip(("knowledgeId", "sourceVersion", "buildId", "chunkId"),
-                        (self.knowledge_id, self.source_version, self.build_id, self.chunk_id), strict=True))
 
 
 class MilvusChunks:
@@ -142,7 +117,7 @@ class MilvusChunks:
         result = self._client.search(
             self._collection, data=[vector], anns_field=lane,
             filter=self._build(build_id) if build_id else "", limit=limit,
-            output_fields=LOCATORS, search_params={"metric_type": {"dense": "COSINE", "sparse": "IP"}[lane]},
+            output_fields=list(LOCATORS), search_params={"metric_type": {"dense": "COSINE", "sparse": "IP"}[lane]},
             consistency_level="Strong", timeout=TIMEOUT,
         )
         return [Candidate.from_row(hit["entity"]) for hit in result[0]]

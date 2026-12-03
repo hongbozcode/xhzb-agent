@@ -62,7 +62,8 @@ class HealthAssessmentTests(unittest.IsolatedAsyncioTestCase):
         first, second = self.calls
         self.assertEqual([first["model"], second["model"]], ["assessment-test", "assessment-test"])
         facts = json.loads(first["messages"][-1]["content"])
-        self.assertEqual(set(facts), {"ability", "recent30Days", "diseaseDiagnosis", "clockDrawingIndicatesImpairment"})
+        fact_fields = ("ability", "recent30Days", "diseaseDiagnosis", "clockDrawingIndicatesImpairment")
+        self.assertEqual(facts, {field: self.sample["request"][field] for field in fact_fields})
         self.assertEqual(second["messages"][-1]["content"], self.sample["request"]["medicalReportText"])
         self.assertNotIn(self.sample["request"]["assessmentId"], json.dumps(self.calls))
 
@@ -108,7 +109,11 @@ class HealthAssessmentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.calls), 1)
 
     async def test_both_stages_share_the_total_budget(self):
-        self.delay = {0: 0.2, 1: 10}
-        response = await self.assess(deadline=datetime.now(timezone.utc) + timedelta(seconds=2))
-        self.assertEqual(response.status_code, 504)
-        self.assertEqual(response.json()["error"]["code"], "ASSESSMENT_MEDICAL_TIMEOUT")
+        for index, stage in ((0, "ABILITY"), (1, "MEDICAL")):
+            with self.subTest(stage=stage):
+                self.calls.clear()
+                self.delay = {index: 10}
+                response = await self.assess(deadline=datetime.now(timezone.utc) + timedelta(seconds=2))
+                self.assertEqual(response.status_code, 504)
+                self.assertEqual(response.json()["error"]["code"], f"ASSESSMENT_{stage}_TIMEOUT")
+                self.assertEqual(len(self.calls), index + 1)

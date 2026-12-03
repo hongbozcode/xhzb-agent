@@ -12,12 +12,15 @@ from fastapi.responses import StreamingResponse
 
 from core.context import RequestContext
 from core.errors import AppError, ErrorCode
-from scenarios.customer_service.agent import CustomerServiceAgent
+from rag.evidence import SignedCitation
+from scenarios.customer_service.schemas import ConversationState, HistoryMessage, TurnInput
+from scenarios.customer_service.service import CustomerServiceAgent
 from transport.http.auth import ChatMachineRoute, request_context
 from transport.http.chat_events import (
-    DoneData, DoneEvent, ErrorEvent, InternalCitationData, InternalCitationEvent, TextDeltaData, TextDeltaEvent,
+    ErrorEvent, InternalCitationData, InternalCitationEvent, InternalDoneData, InternalDoneEvent, TextDeltaData,
+    TextDeltaEvent,
 )
-from transport.http.contracts import RUN_ERROR_RESPONSES, ChatRunRequest, ErrorDetail
+from transport.http.contracts import RUN_ERROR_RESPONSES, ChatRunRequest, ChatWorkflowState, ErrorDetail
 
 router = APIRouter(tags=["customer-service"], route_class=ChatMachineRoute)
 logger = logging.getLogger("xhzb_agent.chat")
@@ -40,11 +43,22 @@ async def chat_events(
         return {"schemaVersion": 1, "eventId": uuid4().hex, "runId": body.run_id}
 
     error = None
+    workflow_state = None
     try:
-        async with aclosing(agent.stream(body, context)) as deltas:
+        previous = body.previous_state
+        turn = TurnInput(
+            run_id=body.run_id,
+            prompt=body.prompt,
+            history=tuple(HistoryMessage(message.role, message.content) for message in body.history),
+            previous_state=ConversationState.model_validate(previous, from_attributes=True) if previous else None,
+        )
+        async with aclosing(agent.stream(turn, context)) as deltas:
             async for delta in deltas:
-                if isinstance(delta, InternalCitationData):
-                    yield InternalCitationEvent(type="citation", data=delta, **envelope()).to_sse()
+                if isinstance(delta, ConversationState):
+                    workflow_state = ChatWorkflowState.model_validate(delta, from_attributes=True)
+                elif isinstance(delta, SignedCitation):
+                    citation = InternalCitationData.model_validate(delta, from_attributes=True, by_name=True)
+                    yield InternalCitationEvent(type="citation", data=citation, **envelope()).to_sse()
                 else:
                     yield TextDeltaEvent(type="text_delta", data=TextDeltaData(text=delta), **envelope()).to_sse()
     except AppError as exc:
@@ -55,7 +69,11 @@ async def chat_events(
         logger.warning("traceId=%s runId=%s errorCode=%s", context.trace_id, body.run_id, error.name)
         yield ErrorEvent(type="error", data=ErrorDetail.from_code(error), **envelope()).to_sse()
     status = "failed" if error else "completed"
-    yield DoneEvent(type="done", data=DoneData(status=status), **envelope()).to_sse()
+    # Java 在同一次事务中持久化回答和状态，浏览器只收到公开的终止结果。
+    yield InternalDoneEvent(
+        type="done", data=InternalDoneData(status=status, workflowState=workflow_state if not error else None),
+        **envelope(),
+    ).to_sse()
 
 
 @router.post(

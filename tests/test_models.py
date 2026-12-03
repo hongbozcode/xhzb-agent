@@ -164,6 +164,7 @@ class ModelTests(unittest.IsolatedAsyncioTestCase):
         settings = ApiSettings(
             _env_file=None,
             chat_model=model_settings("chat"),
+            jev_model=model_settings("jev"),
             assessment_model=model_settings("assessment"),
             chat_token="synthetic-chat-machine-token-001-local",
             assessment_token="synthetic-assessment-machine-token-002-local",

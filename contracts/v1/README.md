@@ -39,6 +39,8 @@ Java 和 Python 的契约测试共用本目录的 [聊天](chat.json)、[评估]
 
 Java 按操作者和 `requestId` 去重。同键同参返回 `409 REQUEST_ALREADY_ACCEPTED` 及既有 `chatId`、`runId`，同键异参返回 `409 IDEMPOTENCY_CONFLICT`。Python 只接收 Java 已受理的运行，持久化与结果恢复由 Java 管理。
 
+Java 在请求中可带同一会话最近成功答复的 `previousState`。Python 在成功的内部 `done.data.workflowState` 回传本轮工作流、连续闲聊次数及护理目录候选定位信息。两处状态字段为可选，兼容旧消息和无状态终止帧。浏览器的终止事件保持既有格式。目录工具使用用户令牌及 `X-Run-Id`、`X-Trace-Id` 调用 `GET /ai/chat/catalog/{projects|levels|plans}/list` 和对应的 `/{id}`。列表支持 `name` 或 `planName`、`pageNum`、`pageSize`。
+
 ### 浏览器的 Java 接口
 
 | 路由 | 契约 |

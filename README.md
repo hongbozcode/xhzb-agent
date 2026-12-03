@@ -27,6 +27,10 @@ API 默认监听 `127.0.0.1:8000` 并在 Python 源码修改后热重载。使�
 | --- | --- |
 | API | `XHZB_API_HOST` 和 `XHZB_API_PORT` 控制监听地址。`XHZB_API_CHAT_TOKEN` 与 `XHZB_API_ASSESSMENT_TOKEN` 分别认证两个独立入口，使用两个不同的高熵 Bearer 值。 |
 | 客服模型 | 设置 `XHZB_API_CHAT_MODEL__ENABLED=true` 并填写同组的 `BASE_URL`、`NAME`、`API_KEY` 和可选 `TIMEOUT_SECONDS`。 |
+| 意图识别 | 启用客服时必须独立配置 `XHZB_API_JEV_MODEL__`，`NAME` 为 `jev`。此模型仅返回结构化意图及查询条件。 |
+| 闲聊模型 | 设置 `XHZB_API_CHITCHAT_MODEL__ENABLED=true` 并填写同组模型地址、名称和凭据可使用本地小模型。默认使用客服生成模型，连续前三轮生成回复，后续使用固定引导。 |
+| 护理目录 | `XHZB_API_JAVA_BASE_URL` 指向 Java。令牌头 `XHZB_API_JAVA_USER_TOKEN_HEADER` 与 Java 的用户认证头一致，默认 `Authorization`。 |
+| 查询改写 | 启用客服知识检索时须配置 `XHZB_API_CHAT_RAG__REWRITE_MODEL__`，使用支持 Chat Completions JSON 模式的小模型。 |
 | 评估模型 | 设置 `XHZB_API_ASSESSMENT_MODEL__ENABLED=true` 并填写同组字段。上游须支持 Chat Completions 的 JSON 模式，返回结果会经过本地 DTO 校验。 |
 | Worker | 启用 `XHZB_WORKER_ENABLED` 和 `XHZB_WORKER_RAG__ENABLED`，填写 Java 地址、Worker 专用凭据、模型和 Milvus 连接配置。 |
 
@@ -35,7 +39,7 @@ API 默认监听 `127.0.0.1:8000` 并在 Python 源码修改后热重载。使�
 1. 在 Java 部署数据库按顺序实施私有文件、聊天和 `20261203_ai_knowledge.sql` 增量迁移。配置独立的 AI 私有 OSS Bucket。迁移登记旧知识原文版本并保留备注，旧 OSS 对象的归属盘点与匿名访问撤销按 Java 仓库的私有文件迁移说明实施。
 2. 使用 `uv sync --locked --extra rag` 安装知识依赖。API 与 Worker 使用同一个本地 `BAAI/bge-m3` 快照、revision、流水线版本、集合前缀和 Milvus 地址。替换快照或切片配置时分配新的流水线版本并逐文档重建。旧集合的清理由支持旧版本的 Worker 执行。
 3. Java 和 Worker 共享 `XHZB_WORKER_JAVA_TOKEN`。Java 和 API 另用 `XHZB_API_RETRIEVAL_TOKEN`。Java 侧用 `xhzb.ai.knowledge.pipeline` 指定新任务的流水线版本，默认 `bge-m3-hybrid-v1`。
-4. 使用 `uv run --locked --extra rag python -m workers` 启动独立 Worker。客服进程也使用 `--extra rag`，启用 `XHZB_API_RAG__ENABLED` 后提供引用。重排由本地模型路径开关控制。运行 `uv run --locked --extra rag python -m unittest discover -s tests` 验证基础契约与回归。
+4. 使用 `uv run --locked --extra rag python -m workers` 启动独立 Worker。客服进程也使用 `--extra rag`，启用 `XHZB_API_RAG__ENABLED` 后提供引用。重排默认关闭。设为 `XHZB_API_RAG_RERANKER_ENABLED=true` 时，再用 `XHZB_API_RAG__RERANKER_PATH` 指定本地模型快照目录。运行 `uv run --locked --extra rag python -m unittest discover -s tests` 验证基础契约与回归。
 
 知识管理仍使用 `/nursing/knowledgeBase`。上传得到 `uploadId`，保存只创建知识文件版本。手动解析使用 `POST /{id}/parse` 及唯一 `requestId`，以 `GET /{id}/parse-status` 查回任务。旧对象仍可在授权后通过 Java 预览，开始解析前需要重新上传至私有存储并保存。已被替换的发布原文默认保留 90 天，Java 的 `xhzb.ai.knowledge.retention-days` 可调整期限。
 
@@ -51,8 +55,8 @@ uv run --locked python -m models.smoke
 
 Java 客服入口、会话持久化与 SSE 代理由 [Java `xhzb-agent` 模块](../xhzb-service/xhzb-agent/src/main/java/com/xhzb/agent) 提供，随 `xhzb-admin` 启动。
 
-1. 在目标 MySQL 执行 [客服增量迁移](../xhzb-service/sql/20261130_ai_chat.sql)。迁移把 `nursing:chat:use` 赋给已拥有智询页面的角色，现有登录会话需刷新权限。
-2. 在 Python `.env` 中启用客服模型。Java 进程的 `XHZB_API_CHAT_TOKEN` 使用相同的客服机器凭据。Java 默认访问 `http://127.0.0.1:8000`，通过 `XHZB_AI_CHAT_BASE_URL` 和 `XHZB_AI_CHAT_TIMEOUT_SECONDS` 调整地址和总超时。
+1. 在目标 MySQL 执行 [客服增量迁移](../xhzb-service/sql/20261130_ai_chat.sql)。迁移把 `nursing:chat:use` 赋给已拥有智询页面的角色，现有登录会话需刷新权限。随后执行 [客服工作流状态迁移](../xhzb-service/sql/20261203_ai_chat_workflow.sql)，为已完成消息增加内部工作流状态字段。
+2. 在 Python `.env` 中启用客服生成模型与独立的 `jev` 意图识别模型，按需设置本地闲聊、护理目录和知识检索配置。Java 进程的 `XHZB_API_CHAT_TOKEN` 使用相同的客服机器凭据。Java 默认访问 `http://127.0.0.1:8000`，通过 `XHZB_AI_CHAT_BASE_URL` 和 `XHZB_AI_CHAT_TIMEOUT_SECONDS` 调整地址和总超时。
 3. 启动 Python、Java 和 Vue，以已授权账号进入智询。浏览器发送新对话时由 Java 分配会话 ID，断开后页面以历史接口状态为准。
 
-联调使用同一组 [v1 契约与合成样例](contracts/v1/README.md)。
+客服主图位于 `scenarios/customer_service/main_graph.py`。知识库、护理目录和闲聊子图位于同包的 `workflows/`。跨轮候选及连续闲聊次数由 Java 随最终回复提交，护理目录追问按当前账号权限重新查询。联调使用同一组 [v1 契约与合成样例](contracts/v1/README.md)。

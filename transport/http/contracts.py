@@ -9,6 +9,9 @@ from pydantic.alias_generators import to_camel
 
 from core.context import WireId
 from core.errors import ErrorCode
+from scenarios.health_assessment.schemas import (
+    AbilityInput, AbilityResult, DiseaseDiagnosis, MedicalReportResult, Recent30Days,
+)
 
 
 def require_wire_timestamp(value: object) -> datetime:
@@ -73,6 +76,22 @@ class ChatHistoryMessage(WireModel):
     content: Annotated[Text, Field(max_length=12_000)]
 
 
+class ChatWorkflowState(BaseModel):
+    """协议 v1 保存的会话快照。嵌套字段使用既有 snake_case。"""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    workflow: Literal["knowledge", "nursing", "chitchat", "simple", "clarify", "human"]
+    chitchat_count: Annotated[int, Field(strict=True, ge=0, le=3)] = 0
+    resource: Literal["plan", "level", "project"] | None = None
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)] | None = None
+    level_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)] | None = None
+    candidate_ids: Annotated[list[Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]],
+                             Field(max_length=10)] = Field(default_factory=list)
+    page: Annotated[int, Field(strict=True, ge=1, le=100)] = 1
+    pending: Annotated[str, StringConstraints(max_length=200)] | None = None
+
+
 class ChatRunRequest(WireModel):
     """Java 在持久化运行并复核历史访问范围后提交本轮输入。"""
 
@@ -82,33 +101,7 @@ class ChatRunRequest(WireModel):
     chat_id: WireId
     prompt: Annotated[Text, Field(max_length=12_000)]
     history: Annotated[list[ChatHistoryMessage], Field(max_length=32)]
-
-
-Level = Annotated[int, Field(ge=0, le=3)]
-Count = Annotated[int, Field(ge=0)]
-Score = Annotated[int, Field(ge=0, le=100)]
-AbilityLevel = Literal["能力完好", "轻度失能", "中度失能", "重度失能"]
-RiskLevel = Literal["健康", "提示", "风险", "危险", "严重危险"]
-
-
-class AbilityInput(WireModel):
-    daily_living_level: Level
-    mental_state_level: Level
-    perception_communication_level: Level
-    social_participation_level: Level
-
-
-class Recent30Days(WireModel):
-    fall: Count
-    choking: Count
-    suicide_attempt: Count
-    lost: Count
-    coma: Count
-
-
-class DiseaseDiagnosis(WireModel):
-    dementia: bool
-    mental_illness: bool
+    previous_state: ChatWorkflowState | None = None
 
 
 class HealthAssessmentRequest(WireModel):
@@ -124,41 +117,6 @@ class HealthAssessmentRequest(WireModel):
     disease_diagnosis: DiseaseDiagnosis
     clock_drawing_indicates_impairment: bool
     medical_report_text: Annotated[Text, Field(max_length=100_000)]
-
-
-class AbilityResult(WireModel):
-    pre_level: AbilityLevel
-    final_level: AbilityLevel
-    reason: str
-
-
-class AbnormalData(WireModel):
-    conclusion: str
-    examination_item: str
-    result: str
-    reference_value: str
-    unit: str
-    interpret: str
-    advice: str
-
-
-class SystemScore(WireModel):
-    breathing_system: Score
-    digestive_system: Score
-    endocrine_system: Score
-    immune_system: Score
-    circulatory_system: Score
-    urinary_system: Score
-    motion_system: Score
-    sense_system: Score
-
-
-class MedicalReportResult(WireModel):
-    health_score: Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)]
-    risk_level: RiskLevel
-    abnormal_data: list[AbnormalData]
-    system_score: SystemScore
-    summarize: Text
 
 
 class HealthAssessmentResult(WireModel):

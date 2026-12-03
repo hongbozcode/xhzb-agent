@@ -12,14 +12,17 @@ from pydantic_settings import SettingsError
 from core.config import ApiSettings, ProcessSettings, RagSettings, WorkerSettings, fixed_base_url
 from core.context import Scope
 from core.errors import AppError, ErrorCode
+from integrations.java.knowledge_access import JavaKnowledgeAccess
+from integrations.java.nursing_catalog import JavaNursingCatalog
 from models.openai_compatible import open_model
 from rag.build import KnowledgeBuilder
 from rag.embedding import BgeM3, BgeReranker
 from rag.milvus import MilvusChunks
-from rag.retrieval import JavaKnowledgeAccess, KnowledgeSearch
+from rag.retrieval import KnowledgeSearch
 from rag.runtime import BlockingPool
-from scenarios.customer_service.agent import CustomerServiceAgent
-from scenarios.health_assessment.workflow import HealthAssessmentAgent
+from scenarios.customer_service.catalog import NursingCatalog
+from scenarios.customer_service.service import CustomerServiceAgent
+from scenarios.health_assessment.service import HealthAssessmentAgent
 from transport.http.app import configure_http
 from workers.java import JavaWorkerClient
 from workers.knowledge import KnowledgeWorker
@@ -82,7 +85,7 @@ async def open_search(resources: AsyncExitStack, settings: ApiSettings) -> Knowl
     rag = settings.rag
     embedder, index, model_pool, io_pool = await rag_resources(resources, rag)
     reranker = rerank_pool = None
-    if rag.reranker_path is not None:
+    if settings.rag_reranker_enabled:
         rerank_pool = open_pool(resources, 1, "rag-rerank")
         try:
             reranker = await rerank_pool.run(BgeReranker, rag)
@@ -96,6 +99,15 @@ async def open_search(resources: AsyncExitStack, settings: ApiSettings) -> Knowl
     return KnowledgeSearch(embedder, index, access, model_pool, io_pool, rag.candidate_limit, rag.rrf_k,
                            reranker=reranker, rerank_pool=rerank_pool, rerank_timeout=rag.rerank_timeout,
                            model_revision=rag.model_revision)
+
+
+async def open_catalog(resources: AsyncExitStack, settings: ApiSettings) -> NursingCatalog | None:
+    if settings.java_base_url is None:
+        return None
+    java = await resources.enter_async_context(httpx.AsyncClient(
+        base_url=fixed_base_url(settings.java_base_url), trust_env=False, follow_redirects=False, timeout=5.0,
+    ))
+    return JavaNursingCatalog(java, settings.java_user_token_header)
 
 
 def create_app(settings: ApiSettings | None = None) -> FastAPI:
@@ -116,6 +128,12 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
                 app.state.customer_service = CustomerServiceAgent(
                     chat.as_langchain(sync_client, app.state.settings.chat_max_output_tokens),
                     chat.timeout_seconds,
+                    jev=await resources.enter_async_context(open_model(app.state.settings.jev_model)),
+                    chitchat=await resources.enter_async_context(open_model(app.state.settings.chitchat_model))
+                    if app.state.settings.chitchat_model.enabled else chat,
+                    rewrite=await resources.enter_async_context(open_model(app.state.settings.chat_rag.rewrite_model))
+                    if app.state.settings.rag.enabled else None,
+                    catalog=await open_catalog(resources, app.state.settings),
                     knowledge=await open_search(resources, app.state.settings) if app.state.settings.rag.enabled else None,
                 )
             yield

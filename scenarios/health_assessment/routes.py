@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Request
 
 from core.context import RequestContext
 from core.errors import AppError, ErrorCode
+from scenarios.health_assessment.schemas import AssessmentInput
 from transport.http.auth import AssessmentMachineRoute, request_context
 from transport.http.contracts import (
     RUN_ERROR_RESPONSES,
@@ -31,4 +32,20 @@ async def assess_health(
     agent = request.app.state.health_assessment
     if agent is None:
         raise AppError(ErrorCode.CAPABILITY_UNAVAILABLE)
-    return SuccessResponse[HealthAssessmentResult](data=await agent.run(body, context), traceId=context.trace_id)
+    assessment = AssessmentInput(
+        ability=body.ability,
+        recent_30_days=body.recent_30_days,
+        disease_diagnosis=body.disease_diagnosis,
+        clock_drawing_indicates_impairment=body.clock_drawing_indicates_impairment,
+        medical_report_text=body.medical_report_text,
+    )
+    result = await agent.run(assessment, context)
+    data = HealthAssessmentResult(
+        schemaVersion=1,
+        runId=body.run_id,
+        assessmentId=body.assessment_id,
+        inputRevision=body.input_revision,
+        ability=result.ability,
+        medicalReport=result.medical_report,
+    )
+    return SuccessResponse[HealthAssessmentResult](data=data, traceId=context.trace_id)

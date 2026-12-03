@@ -6,6 +6,7 @@ from pydantic import Field, model_validator
 
 from core.context import WireId
 from transport.http.contracts import (
+    ChatWorkflowState,
     ErrorDetail,
     RunStatus,
     SchemaVersion,
@@ -113,6 +114,15 @@ class DoneData(WireModel):
     status: RunStatus
 
 
+class InternalDoneData(DoneData):
+    workflow_state: ChatWorkflowState | None = None
+
+
+class InternalDoneEvent(ChatEvent):
+    type: Literal["done"]
+    data: InternalDoneData
+
+
 class DoneEvent(ChatEvent):
     """Python done 结束生成，Java 提交最终状态后另发浏览器 done。"""
 
@@ -121,7 +131,7 @@ class DoneEvent(ChatEvent):
 
 
 PythonChatEvent = Annotated[
-    TextDeltaEvent | ToolStartedEvent | ToolFinishedEvent | InternalCitationEvent | ErrorEvent | DoneEvent,
+    TextDeltaEvent | ToolStartedEvent | ToolFinishedEvent | InternalCitationEvent | ErrorEvent | InternalDoneEvent,
     Field(discriminator="type"),
 ]
 BrowserChatEvent = Annotated[
