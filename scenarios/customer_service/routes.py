@@ -14,7 +14,9 @@ from core.context import RequestContext
 from core.errors import AppError, ErrorCode
 from scenarios.customer_service.agent import CustomerServiceAgent
 from transport.http.auth import ChatMachineRoute, request_context
-from transport.http.chat_events import DoneData, DoneEvent, ErrorEvent, TextDeltaData, TextDeltaEvent
+from transport.http.chat_events import (
+    DoneData, DoneEvent, ErrorEvent, InternalCitationData, InternalCitationEvent, TextDeltaData, TextDeltaEvent,
+)
 from transport.http.contracts import RUN_ERROR_RESPONSES, ChatRunRequest, ErrorDetail
 
 router = APIRouter(tags=["customer-service"], route_class=ChatMachineRoute)
@@ -41,7 +43,10 @@ async def chat_events(
     try:
         async with aclosing(agent.stream(body, context)) as deltas:
             async for delta in deltas:
-                yield TextDeltaEvent(type="text_delta", data=TextDeltaData(text=delta), **envelope()).to_sse()
+                if isinstance(delta, InternalCitationData):
+                    yield InternalCitationEvent(type="citation", data=delta, **envelope()).to_sse()
+                else:
+                    yield TextDeltaEvent(type="text_delta", data=TextDeltaData(text=delta), **envelope()).to_sse()
     except AppError as exc:
         error = exc.code
     except Exception:

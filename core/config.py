@@ -1,6 +1,7 @@
 """按进程读取配置，启用的组件在分配连接资源前完成校验。"""
 
 import re
+from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
 
@@ -51,6 +52,40 @@ class ProcessSettings(BaseSettings):
     )
 
 
+class RagSettings(BaseModel):
+    """Worker 与 API 使用相同的本地模型快照、流水线和 Milvus 集合。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    enabled: bool = False
+    model_path: Path | None = None
+    model_revision: Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")] | None = None
+    device: str = "cpu"
+    batch_size: Annotated[int, Field(ge=1, le=64)] = 16
+    milvus_uri: HttpUrl | None = None
+    milvus_token: SecretStr | None = None
+    collection_prefix: Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,63}$")] = "xhzb_knowledge"
+    pipeline_version: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")] = "bge-m3-hybrid-v1"
+    candidate_limit: Annotated[int, Field(ge=20, le=80)] = 80
+    rrf_k: Annotated[int, Field(ge=1, le=200)] = 60
+    reranker_path: Path | None = None
+    rerank_timeout: Annotated[float, Field(gt=0, le=10)] = 1.5
+
+    @model_validator(mode="after")
+    def validate_local_resources(self) -> "RagSettings":
+        if self.enabled:
+            if self.model_path is None or not self.model_path.is_dir() or self.model_revision is None:
+                raise ValueError("启用知识检索需要本地模型快照和 revision")
+            if self.model_path.parent.name == "snapshots" and self.model_path.name != self.model_revision:
+                raise ValueError("本地模型快照与 revision 不匹配")
+            if self.milvus_uri is None:
+                raise ValueError("启用知识检索需要固定 Milvus 地址")
+            fixed_base_url(self.milvus_uri)
+            if self.reranker_path is not None and not self.reranker_path.is_dir():
+                raise ValueError("重排模型必须是本地目录")
+        return self
+
+
 class ApiSettings(ProcessSettings):
     model_config = SettingsConfigDict(env_prefix="XHZB_API_")
 
@@ -62,6 +97,10 @@ class ApiSettings(ProcessSettings):
     chat_max_output_tokens: Annotated[int, Field(ge=128, le=8192)] = 1024
     chat_model: ModelSettings = Field(default_factory=ModelSettings)
     assessment_model: ModelSettings = Field(default_factory=ModelSettings)
+    rag: RagSettings = Field(default_factory=RagSettings)
+    java_base_url: HttpUrl | None = None
+    retrieval_token: Token | None = None
+    java_user_token_header: Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9-]{0,63}$")] = "Authorization"
 
     @model_validator(mode="after")
     def validate_scopes(self) -> "ApiSettings":
@@ -76,6 +115,15 @@ class ApiSettings(ProcessSettings):
                 raise ValueError("机器凭据格式无效")
         if self.chat_token is not None and self.chat_token == self.assessment_token:
             raise ValueError("客服与评估必须使用不同机器凭据")
+        if self.rag.enabled:
+            if not self.chat_model.enabled or self.java_base_url is None or self.retrieval_token is None:
+                raise ValueError("知识检索需要启用客服模型及 Java 授权客户端")
+            if (self.retrieval_token in (self.chat_token, self.assessment_token)
+                    or not BEARER_PATTERN.fullmatch(self.retrieval_token.get_secret_value())):
+                raise ValueError("检索须使用独立的机器凭据")
+            if self.java_user_token_header.lower() in {"x-retrieval-token", "x-deadline-at", "x-trace-id"}:
+                raise ValueError("用户令牌头与内部元数据冲突")
+            fixed_base_url(self.java_base_url)
         return self
 
 
@@ -85,6 +133,10 @@ class WorkerSettings(ProcessSettings):
     enabled: bool = False
     java_base_url: HttpUrl | None = None
     java_token: Token | None = None
+    rag: RagSettings = Field(default_factory=RagSettings)
+    concurrency: Annotated[int, Field(ge=1, le=4)] = 1
+    poll_seconds: Annotated[float, Field(gt=0, le=30)] = 2
+    budget_seconds: Annotated[float, Field(ge=5, le=900)] = 870
 
     @model_validator(mode="after")
     def validate_enabled(self) -> "WorkerSettings":

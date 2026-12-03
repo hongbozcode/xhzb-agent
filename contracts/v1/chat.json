@@ -74,6 +74,8 @@
         "title": "示例护理资料",
         "sourceVersion": "2",
         "buildId": "build-001",
+        "chunkId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "receipt": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "page": 1,
         "excerpt": "合成护理资料片段。"
       }

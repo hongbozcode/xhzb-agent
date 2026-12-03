@@ -17,7 +17,7 @@ uv run --locked python -m workers
 uv run --locked python -m unittest discover -s tests -v
 ```
 
-API 默认监听 `127.0.0.1:8000` 并在 Python 源码修改后热重载。使用 `XHZB_API_RELOAD=false` 关闭热重载。启用客服模型后提供内部 SSE，启用评估模型后提供双阶段健康评估。Worker 仍处于配置校验阶段。
+API 默认监听 `127.0.0.1:8000` 并在 Python 源码修改后热重载。使用 `XHZB_API_RELOAD=false` 关闭热重载。启用客服模型后提供内部 SSE，启用评估模型后提供双阶段健康评估。
 
 ## 配置
 
@@ -28,7 +28,16 @@ API 默认监听 `127.0.0.1:8000` 并在 Python 源码修改后热重载。使�
 | API | `XHZB_API_HOST` 和 `XHZB_API_PORT` 控制监听地址。`XHZB_API_CHAT_TOKEN` 与 `XHZB_API_ASSESSMENT_TOKEN` 分别认证两个独立入口，使用两个不同的高熵 Bearer 值。 |
 | 客服模型 | 设置 `XHZB_API_CHAT_MODEL__ENABLED=true` 并填写同组的 `BASE_URL`、`NAME`、`API_KEY` 和可选 `TIMEOUT_SECONDS`。 |
 | 评估模型 | 设置 `XHZB_API_ASSESSMENT_MODEL__ENABLED=true` 并填写同组字段。上游须支持 Chat Completions 的 JSON 模式，返回结果会经过本地 DTO 校验。 |
-| Worker | 设置 `XHZB_WORKER_ENABLED=true` 时必须填写 `XHZB_WORKER_JAVA_BASE_URL` 和 `XHZB_WORKER_JAVA_TOKEN`。 |
+| Worker | 启用 `XHZB_WORKER_ENABLED` 和 `XHZB_WORKER_RAG__ENABLED`，填写 Java 地址、Worker 专用凭据、模型和 Milvus 连接配置。 |
+
+## 知识库构建与客服检索
+
+1. 在 Java 部署数据库按顺序实施私有文件、聊天和 `20261203_ai_knowledge.sql` 增量迁移。配置独立的 AI 私有 OSS Bucket。迁移登记旧知识原文版本并保留备注，旧 OSS 对象的归属盘点与匿名访问撤销按 Java 仓库的私有文件迁移说明实施。
+2. 使用 `uv sync --locked --extra rag` 安装知识依赖。API 与 Worker 使用同一个本地 `BAAI/bge-m3` 快照、revision、流水线版本、集合前缀和 Milvus 地址。替换快照或切片配置时分配新的流水线版本并逐文档重建。旧集合的清理由支持旧版本的 Worker 执行。
+3. Java 和 Worker 共享 `XHZB_WORKER_JAVA_TOKEN`。Java 和 API 另用 `XHZB_API_RETRIEVAL_TOKEN`。Java 侧用 `xhzb.ai.knowledge.pipeline` 指定新任务的流水线版本，默认 `bge-m3-hybrid-v1`。
+4. 使用 `uv run --locked --extra rag python -m workers` 启动独立 Worker。客服进程也使用 `--extra rag`，启用 `XHZB_API_RAG__ENABLED` 后提供引用。重排由本地模型路径开关控制。运行 `uv run --locked --extra rag python -m unittest discover -s tests` 验证基础契约与回归。
+
+知识管理仍使用 `/nursing/knowledgeBase`。上传得到 `uploadId`，保存只创建知识文件版本。手动解析使用 `POST /{id}/parse` 及唯一 `requestId`，以 `GET /{id}/parse-status` 查回任务。旧对象仍可在授权后通过 Java 预览，开始解析前需要重新上传至私有存储并保存。已被替换的发布原文默认保留 90 天，Java 的 `xhzb.ai.knowledge.retention-days` 可调整期限。
 
 `/health/live` 检查 HTTP 进程。至少有一个已启用的模型客户端完成本地初始化后，`/health/ready` 返回 200 并列出已装配的客户端与业务入口状态。模型全部禁用时返回 503。就绪探针只检查本地装配状态，上游凭据和真实请求由独立冒烟命令验证。
 

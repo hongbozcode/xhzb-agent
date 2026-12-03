@@ -16,6 +16,7 @@ Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 class ClaimRequest(WireModel):
     schema_version: SchemaVersion
     worker_id: WireId
+    pipeline_version: WireId | None = None
 
 
 class JobLease(WireModel):
@@ -26,6 +27,7 @@ class JobLease(WireModel):
     knowledge_id: WireId
     build_id: WireId
     lease_expires_at: WireTimestamp
+    deadline_at: WireTimestamp | None = None
 
 
 class BuildJobLease(JobLease):

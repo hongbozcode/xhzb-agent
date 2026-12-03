@@ -3,7 +3,8 @@ import json
 import unittest
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import httpx
 
@@ -11,10 +12,12 @@ from bootstrap import create_app
 from core.config import ApiSettings, ModelSettings
 from core.context import RequestContext, Scope
 from models.openai_compatible import open_model
+from rag.retrieval import Evidence, SearchResult
 from scenarios.customer_service.routes import chat_events
 from test_contracts import fixture
 from test_http import CHAT_TOKEN
 from transport.http.contracts import ChatRunRequest
+from transport.http.chat_events import InternalCitationData
 
 
 class ModelStream(httpx.AsyncByteStream):
@@ -101,6 +104,22 @@ class CustomerServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(actual[1]["data"]["code"], "UPSTREAM_INTERRUPTED")
         self.assertEqual(actual[-1]["data"]["status"], "failed")
         self.assertTrue(upstream.closed)
+
+    async def test_authorized_evidence_reaches_model_and_application_emits_citation(self):
+        await self.setup_model([ModelStream("请填写评估表。[citation:forged]")])
+        citation = InternalCitationData(citationId="known-citation", knowledgeId="7", title="入住须知",
+                                        sourceVersion="2", buildId="active", chunkId="a" * 64,
+                                        receipt="b" * 64, page=2, excerpt="须填写评估表。")
+        search = AsyncMock(return_value=SearchResult([Evidence("入住前须填写评估表。", citation)], "found"))
+        self.app.state.customer_service._knowledge = SimpleNamespace(search=search)
+        response = await self.client.post("/v1/chat/runs", json=self.request, headers=self.headers)
+        outgoing = events(response.text)
+        self.assertEqual([event["type"] for event in outgoing], ["citation", "text_delta", "done"])
+        self.assertEqual(outgoing[0]["data"]["page"], 2)
+        self.assertEqual(outgoing[1]["data"]["text"], "请填写评估表。")
+        self.assertIn("入住前须填写评估表。", self.sent[0]["messages"][-2]["content"])
+        self.assertEqual(self.sent[0]["messages"][-1]["content"], self.request["prompt"])
+        self.assertNotIn(citation.receipt, json.dumps(self.sent[0]))
 
     async def test_model_timeout_is_terminal_and_closes_response(self):
         upstream = ModelStream("先返回", stall=True)

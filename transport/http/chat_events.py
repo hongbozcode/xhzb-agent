@@ -91,6 +91,19 @@ class CitationEvent(ChatEvent):
     data: CitationData
 
 
+class InternalCitationData(CitationData):
+    """Java 复核片段定位和运行绑定的收据并剥离内部字段。"""
+
+    title: Annotated[str, Field(min_length=1, max_length=255)]
+    chunk_id: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+    receipt: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+
+
+class InternalCitationEvent(ChatEvent):
+    type: Literal["citation"]
+    data: InternalCitationData
+
+
 class ErrorEvent(ChatEvent):
     type: Literal["error"]
     data: ErrorDetail
@@ -108,7 +121,10 @@ class DoneEvent(ChatEvent):
 
 
 PythonChatEvent = Annotated[
-    TextDeltaEvent | ToolStartedEvent | ToolFinishedEvent | CitationEvent | ErrorEvent | DoneEvent,
+    TextDeltaEvent | ToolStartedEvent | ToolFinishedEvent | InternalCitationEvent | ErrorEvent | DoneEvent,
     Field(discriminator="type"),
 ]
-BrowserChatEvent = Annotated[AcceptedEvent | PythonChatEvent, Field(discriminator="type")]
+BrowserChatEvent = Annotated[
+    AcceptedEvent | TextDeltaEvent | ToolStartedEvent | ToolFinishedEvent | CitationEvent | ErrorEvent | DoneEvent,
+    Field(discriminator="type"),
+]

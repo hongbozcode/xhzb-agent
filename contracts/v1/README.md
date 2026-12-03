@@ -8,7 +8,7 @@ Java 和 Python 的契约测试共用本目录的 [聊天](chat.json)、[评估]
 - `requestId` 是调用方提供的幂等键。`runId` 标识推理运行，`jobId` 标识持久任务，`attemptId` 标识任务的一次领取。`X-Trace-Id` 仅关联日志，对应 JSON 的 `traceId`。未经鉴别的请求使用 Python 生成的跟踪号。
 - 内部请求带 `X-Deadline-At`，使用含时区的 ISO 8601 绝对时间。各跳复用同一个业务截止时间，在自己的超时上限与剩余预算中取较小值。过期的推理请求返回 `504 TIMEOUT`。Worker 的控制调用带对应调用截止时间，获得租约后的执行预算另受 Java 返回的 `leaseExpiresAt` 约束。
 - Java 调用 Python 时发送 `Authorization: Bearer <入口机器凭据>`、`X-Trace-Id`、`X-Deadline-At` 和 `X-Actor-User-Id`。两个 Python 入口使用不同的机器凭据。授权通过后，Python 才采用 Java 传来的用户 ID 与跟踪号。
-- 客服入口还可接收仅供护理目录查询使用的 `X-User-Token`，值为当前用户的原始令牌。它仅存于请求上下文，后续只向配置的 Java 地址和已注册的护理路由转为用户 Bearer 凭据。评估入口拒绝此头。模型只接收场景显式构造的消息，模型自己的 API key 仅用于配置的模型上游。
+- 客服入口可接收 `X-User-Token`，值为当前用户的原始令牌。知识授权时只向配置的 Java 地址转为用户 Bearer 凭据，同时携带独立的 `X-Retrieval-Token`。评估入口拒绝此头。模型只接收场景显式构造的消息，模型自己的 API key 仅用于配置的模型上游。
 - Worker 使用另外的机器凭据，访问以下 Java 内部任务路由。Java 保留用户请求、任务领取、尝试归属和资源权限的最终判定权。
 
 ## JSON 与错误
@@ -48,7 +48,17 @@ Java 按操作者和 `requestId` 去重。同键同参返回 `409 REQUEST_ALREAD
 | `GET /ai/history/{chatId}?runId=…` | `AjaxResult.data` 包含会话、消息及运行状态。省略 `runId` 时返回最近一次运行。 |
 | `DELETE /ai/history/{chatId}` | 隐藏会话并作废活动运行。服务端拒绝迟到结果。 |
 
-当前纯聊天阶段发送文本和运行状态。工具与原文引用在对应的授权链路接入后开放。Java 保存失败时发送 `PERSISTENCE_FAILED` 并结束流，浏览器按历史查回。
+启用知识检索时，Python 在文本前发出本轮实际证据的引用。Java 验证内部引用中的 `chunkId` 和 `receipt`，浏览器只接收引用 ID、知识 ID、标题、源版本、构建 ID、物理页和摘录。Java 保存失败时发送 `PERSISTENCE_FAILED` 并结束流，浏览器按历史查回。
+
+### 知识授权接口
+
+以下路由使用 Java 用户令牌、检索专用机器凭据及本轮 `runId`。
+
+| 路由 | 请求与响应 |
+| --- | --- |
+| `POST /internal/ai/knowledge/retrieval/authorize` | 提交 `{runId,candidates}`。每个候选含 `knowledgeId`、`sourceVersion`、`buildId`、`chunkId`。响应 `data` 返回允许回查正文的原始候选。 |
+| `POST /internal/ai/knowledge/retrieval/attest` | 提交 `{runId,evidence}`。每条证据含 `candidate`、`citationId`、`page`、`excerpt`。Java 重查活动构建并签发 Python SSE 引用回执。 |
+| `GET /nursing/knowledgeBase/{id}/source?sourceVersion=2&page=1` | 对当前用户重新鉴权后返回完整 PDF。`page` 校验物理页范围，客户端可以用 `#page=1` 定位。 |
 
 ## 评估 JSON
 
@@ -68,4 +78,4 @@ Java 按操作者和提交内容处理幂等，提交超时可用 `GET /nursing/
 | `POST /{jobId}/finish` | `finishBuilt`、`finishCleaned` 或 `finishFailed` | 200 和 `finishResponse` |
 | `GET /{jobId}` | 查询参数 `attemptId` | 200 和 `statusResponse`，含指定尝试及当前任务的状态 |
 
-Java 原子领取并分配新的尝试和租约。续期、取源或首次结果提交要求当前有效的尝试，各写入必须检查任务与尝试关系。构建成功回执带对应的清单，Java 核对当前版本与任务状态后发布。清理任务只处理领取回执指明的 `buildId`。同一次结果提交重放由 Java 按已记录结果应答。回执丢失时 Worker 先查询该尝试，确认 Java 状态后再决定下一步。
+Java 原子领取并分配新的尝试和租约。Worker 声明可执行的 `pipelineVersion`，领取回执中的 `deadlineAt` 是该尝试不可续期的总截止时间。续期、取源或首次结果提交要求当前有效的尝试，各写入必须检查任务与尝试关系。构建成功回执带对应的清单，Java 核对当前版本与任务状态后发布。清理任务只处理领取回执指明的 `buildId`。同一次结果提交重放由 Java 按已记录结果应答。回执丢失时 Worker 先查询该尝试，确认 Java 状态后再决定下一步。
